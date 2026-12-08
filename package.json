@@ -1,0 +1,11 @@
+{
+  "name": "pq-wallet-extension",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "./build-wasm.sh",
+    "test:client": "node --test tests/wasm_client.test.mjs tests/worker_create_lock.test.mjs",
+    "test:spend-parity": "python3 tests/parity_spend.py"
+  }
+}

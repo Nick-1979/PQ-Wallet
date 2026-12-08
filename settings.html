@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PQ Wallet Settings</title>
+    <link rel="icon" href="icons/pq-owl-app-icon-dark.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="settings.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="popup.html"><img class="brand-icon" src="icons/pq-owl-app-icon-dark.svg" alt=""><strong>PQ Wallet</strong></a>
+      <span class="eyebrow">SETTINGS</span>
+    </header>
+    <main>
+      <a class="back-link" href="popup.html">← Wallet</a>
+      <section class="settings-card" aria-labelledby="settings-title">
+        <p class="eyebrow">VAULT DEFAULTS</p>
+        <h1 id="settings-title">PQSB security level</h1>
+        <p class="description">Choose the level used when you create a new vault. Changing this setting does not alter vaults you already created.</p>
+        <label for="default-level">Default level</label>
+        <select id="default-level">
+          <option value="64">64</option>
+          <option value="72">72 · default</option>
+          <option value="80">80</option>
+          <option value="87">87</option>
+          <option value="88">88</option>
+          <option value="95">95</option>
+        </select>
+        <p class="level-help">Higher levels require more search work when spending a vault. The selected level is shown on each vault.</p>
+        <button id="save-settings" type="button">Save default</button>
+        <p id="save-status" role="status" aria-live="polite"></p>
+      </section>
+      <section class="settings-card backup-card" aria-labelledby="backup-title">
+        <p class="eyebrow">BACKUP</p>
+        <h2 id="backup-title">Protect your vault keys</h2>
+        <p class="description">Create an encrypted backup file with your vault signing keys and wallet settings. Choose a strong passphrase; it is not saved by PQ Wallet.</p>
+        <div class="backup-grid">
+          <div>
+            <label for="backup-passphrase">Backup passphrase</label>
+            <input id="backup-passphrase" type="password" autocomplete="new-password" minlength="12" placeholder="At least 12 characters">
+            <label for="backup-confirm">Confirm passphrase</label>
+            <input id="backup-confirm" type="password" autocomplete="new-password" minlength="12" placeholder="Enter it again">
+            <button id="create-backup" type="button">Create encrypted backup</button>
+          </div>
+          <div class="import-box">
+            <label for="backup-file">Import backup file</label>
+            <input id="backup-file" type="file" accept=".json,application/json">
+            <label for="import-passphrase">Backup passphrase</label>
+            <input id="import-passphrase" type="password" autocomplete="current-password" placeholder="Passphrase for this backup">
+            <button id="import-backup" type="button" class="secondary-button">Decrypt and import</button>
+          </div>
+        </div>
+        <p class="backup-note">Import merges vaults and skips addresses already in this profile. Keep the backup file and passphrase separate. Losing the passphrase means the backup cannot be decrypted. Vault signing keys in this Chrome profile are encrypted with your wallet password.</p>
+        <p id="backup-status" role="status" aria-live="polite"></p>
+      </section>
+      <details class="advanced-section">
+        <summary>Advanced: one-time vault addresses</summary>
+        <p class="advanced-note">Each PQSB vault is single-use. Fresh addresses can receive; funded addresses can be spent once; spent addresses should never receive again.</p>
+        <div class="filter-row" role="group" aria-label="Filter vault addresses">
+          <button type="button" class="filter-button active" data-filter="all">All</button>
+          <button type="button" class="filter-button" data-filter="fresh">Fresh</button>
+          <button type="button" class="filter-button" data-filter="funded">Funded</button>
+          <button type="button" class="filter-button" data-filter="spent">Spent</button>
+        </div>
+        <div id="settings-vault-list" class="settings-vault-list"></div>
+        <p id="settings-vault-empty" class="empty-state" hidden>No vault addresses match this filter.</p>
+      </details>
+    </main>
+    <script type="module" src="settings.js"></script>
+  </body>
+</html>

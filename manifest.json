@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "PQ Wallet",
+  "version": "0.1.0",
+  "description": "Experimental Bitcoin PQSB wallet extension.",
+  "minimum_chrome_version": "111",
+  "icons": {
+    "16": "icons/pq-owl-app-icon-dark-16.png",
+    "32": "icons/pq-owl-app-icon-dark-32.png",
+    "48": "icons/pq-owl-app-icon-dark-48.png",
+    "128": "icons/pq-owl-app-icon-dark-128.png"
+  },
+  "action": {
+    "default_title": "PQ Wallet",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/pq-owl-icons_1/png/pq-owl-mark-16.png",
+      "32": "icons/pq-owl-icons_1/png/pq-owl-mark-32.png",
+      "48": "icons/pq-owl-icons_1/png/pq-owl-mark-48.png"
+    }
+  },
+  "options_ui": {
+    "page": "settings.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "src/worker.js",
+    "type": "module"
+  },
+  "permissions": ["storage", "tabs", "sidePanel"],
+  "optional_permissions": ["clipboardRead"],
+  "host_permissions": ["https://mempool.space/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

@@ -1,0 +1,3 @@
+engine/target/
+wasm/*.wasm
+!wasm/pqsb_core.wasm
