@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#09080f">
+    <title>Welcome to PQ Wallet</title>
+    <link rel="icon" href="icons/pq-owl-app-icon-dark.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="fonts/fonts.css">
+    <link rel="stylesheet" href="onboarding.css">
+  </head>
+  <body>
+    <main id="onboarding-app" class="onboarding-app">
+      <div class="onboarding-backdrop" aria-hidden="true"></div>
+      <header class="onboarding-topbar">
+        <a class="onboarding-brand" href="#welcome" aria-label="PQ Wallet onboarding">
+          <span class="brand-mark"><img src="icons/pq-owl-mark.svg" alt=""></span>
+          <span>PQ Wallet</span>
+        </a>
+        <nav id="step-nav" class="step-nav" aria-label="Wallet setup progress"></nav>
+        <span class="topbar-balance" aria-hidden="true"></span>
+      </header>
+
+      <section id="welcome-screen" class="design-screen welcome-screen" aria-labelledby="welcome-title">
+        <div class="screen-column welcome-copy">
+          <div class="eyebrow">Post-quantum Bitcoin wallet</div>
+          <h1 id="welcome-title" class="display-title">Keys that<br><em>outlast</em><br>quantum.</h1>
+          <p class="screen-subtitle">A Bitcoin wallet whose signatures a quantum computer can’t forge. Setup takes about two minutes and twenty-four words.</p>
+          <div class="welcome-actions">
+            <button id="create-new-wallet" class="cream-button" type="button">Create a new wallet <span aria-hidden="true">→</span></button>
+            <button id="import-wallet" class="text-link" type="button">I already have a wallet</button>
+          </div>
+        </div>
+        <div class="welcome-art" aria-hidden="true">
+          <div class="phrase-art-card">
+            <span class="mono-label">ONE PHRASE</span>
+            <span class="phrase-art-title">24<br><em>words</em></span>
+          </div>
+          <div class="owl-art-card"><img src="icons/pq-owl-mark.svg" alt=""></div>
+          <div class="zero-trust-card"><span class="mono-label">ZERO TRUST</span><span class="zero-trust-title">No backdoor. <em>Ever.</em></span></div>
+        </div>
+      </section>
+
+      <section id="restore-choice-screen" class="design-screen restore-screen" hidden aria-labelledby="restore-choice-title">
+        <div class="screen-column restore-copy"><div class="eyebrow">02 — Welcome back</div><h1 id="restore-choice-title" class="display-title smaller-title">Bring your wallet <em>home.</em></h1><p class="screen-subtitle">Restore it with your 24-word phrase, or from a backup file you exported from PQ Wallet.</p><div class="restore-back-row"><button id="restore-choice-back" class="text-link" type="button">Back</button></div></div>
+        <div class="restore-options"><button id="restore-by-phrase" class="backup-method restore-option" type="button"><span class="restore-option-icon serif">24</span><span><strong>Use my recovery phrase</strong><small>Type your 24 words in order.</small></span><b aria-hidden="true">→</b></button><button id="restore-by-file" class="backup-method restore-option" type="button"><span class="restore-option-icon mono-label">.json</span><span><strong>Import a backup file</strong><small>A password-protected PQ Wallet backup, with your vaults inside.</small></span><b aria-hidden="true">→</b></button></div>
+      </section>
+
+      <section id="restore-phrase-screen" class="design-screen restore-screen" hidden aria-labelledby="restore-phrase-title">
+        <div class="screen-column restore-copy"><div class="eyebrow">02 — Recovery phrase</div><h1 id="restore-phrase-title" class="display-title smaller-title">Type it in <em>order.</em></h1><p class="screen-subtitle">Enter your 24 words. You can paste the whole phrase into any box.</p><p id="restore-phrase-error" class="password-step-error" role="alert" hidden></p><div class="stage-actions"><button id="restore-phrase-continue" class="cream-button" type="button">Continue <span>→</span></button><button class="text-link restore-back" type="button">Back</button></div></div>
+        <div class="restore-paper"><div class="paper-heading"><span>ENTER YOUR 24 WORDS</span><span id="restore-word-count">0 / 24</span></div><div id="restore-word-grid" class="restore-word-grid"></div></div>
+      </section>
+
+      <section id="restore-json-screen" class="design-screen restore-screen" hidden aria-labelledby="restore-json-title">
+        <div class="screen-column restore-copy"><div class="eyebrow">02 — Backup file</div><h1 id="restore-json-title" class="display-title smaller-title">Drop your <em>backup.</em></h1><p class="screen-subtitle">Choose the .json file you exported from PQ Wallet. It never leaves this device.</p><p id="restore-json-error" class="password-step-error" role="alert" hidden></p><div class="stage-actions"><button id="restore-json-continue" class="cream-button" type="button" disabled>Continue <span>→</span></button><button class="text-link restore-back" type="button">Back</button></div></div>
+        <div class="restore-file-panel">
+          <label id="restore-file-drop" class="restore-file-drop" for="restore-file">
+            <input id="restore-file" type="file" accept=".json,application/json" hidden>
+            <svg class="restore-upload-icon" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"></path><path d="M7 9l5-5 5 5"></path><path d="M5 20h14"></path></svg>
+            <span class="restore-upload-title">Drop your backup here</span>
+            <span class="restore-upload-choose">or <span>choose a file</span></span>
+            <span id="restore-file-name" class="restore-file-name">.JSON · PASSWORD PROTECTED</span>
+          </label>
+          <div id="restore-file-card" class="restore-file-card" hidden>
+            <div class="restore-file-card-top">
+              <span class="restore-file-card-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg></span>
+              <span class="restore-file-card-meta"><span id="restore-selected-name" class="restore-selected-name">backup.json</span><span id="restore-selected-size" class="restore-selected-size">0 KB</span></span>
+              <span class="restore-encrypted"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg> ENCRYPTED</span>
+            </div>
+            <div class="restore-file-card-rule"></div>
+            <div class="restore-file-card-bottom"><span>Ready to unlock on the next step.</span><button id="restore-file-remove" type="button">Remove</button></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="restore-json-password-screen" class="design-screen restore-screen" hidden aria-labelledby="restore-json-password-title">
+        <div class="screen-column restore-copy"><div class="eyebrow">02 — Unlock backup</div><h1 id="restore-json-password-title" class="display-title smaller-title">Enter the file’s <em>password.</em></h1><p class="screen-subtitle">This is the password you chose when you exported the file.</p><p id="restore-json-password-error" class="password-step-error" role="alert" hidden></p><div class="stage-actions"><button id="restore-json-password-continue" class="cream-button" type="button" disabled>Decrypt file <span>→</span></button><button id="restore-json-password-back" class="text-link" type="button">Back</button></div></div>
+        <div class="restore-file-panel">
+          <div class="restore-file-summary"><span class="restore-file-summary-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg></span><span id="restore-password-file-name" class="restore-password-file-name">backup.json</span><span id="restore-password-file-size" class="restore-password-file-size">0 KB</span></div>
+          <div id="restore-unlocked-accounts" class="restore-unlocked-accounts" hidden><div id="restore-unlocked-heading" class="restore-unlocked-heading"></div><div id="restore-unlocked-list" class="restore-unlocked-list"></div></div>
+          <div id="restore-file-password-field" class="restore-file-password-field"><label class="mono-field-label" for="restore-file-password">File password</label><div class="onboarding-password-input"><input id="restore-file-password" type="password" autocomplete="current-password" placeholder="Password"><button id="restore-file-password-toggle" class="password-eye" type="button" aria-label="Show file password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></button></div></div>
+        </div>
+      </section>
+
+      <section id="restore-progress-screen" class="design-screen restore-progress-screen" hidden aria-labelledby="restore-progress-title">
+        <div class="screen-column restore-progress-copy"><div class="eyebrow">04 — Restoring</div><h1 id="restore-progress-title" class="display-title smaller-title"><span id="restore-progress-title-leading">Finding your</span> <em id="restore-progress-title-em">accounts.</em></h1><p id="restore-progress-subtitle" class="screen-subtitle">Checking derived addresses on Mempool.space to find your funded vaults.</p><p id="restore-progress-error" class="password-step-error" role="alert" hidden></p><button id="restore-retry-scan" class="cream-button" type="button" hidden>Retry search <span aria-hidden="true">→</span></button></div>
+        <div class="restore-progress-panel"><div class="restore-progress-count"><span id="restore-progress-count">0</span><span id="restore-progress-count-label" class="mono-label">VAULTS FOUND</span></div><div class="restore-progress-track"><span id="restore-progress-bar"></span></div><div id="restore-progress-lines" class="restore-progress-lines"></div></div>
+      </section>
+
+      <section id="password-screen" class="design-screen password-step-screen" aria-labelledby="password-title" hidden>
+        <div class="screen-column password-step-copy">
+          <div id="password-eyebrow" class="eyebrow">02 — Protect it</div>
+          <h1 id="password-title" class="display-title smaller-title">Lock it with a <em>password.</em></h1>
+          <p class="screen-subtitle">This password unlocks PQ Wallet on this device. It stays on this device.</p>
+          <p id="restore-network-notice" class="restore-network-notice" hidden>PQ Wallet checks derived addresses with Mempool.space to find your vaults.</p>
+          <div class="stage-actions">
+            <button id="password-continue" class="cream-button" type="button" disabled>Continue <span aria-hidden="true">→</span></button>
+            <button id="password-back" class="text-link" type="button">Back</button>
+          </div>
+        </div>
+        <div class="password-step-fields">
+          <div class="password-step-field">
+            <label class="mono-field-label" for="secure-password">Password</label>
+            <div class="onboarding-password-input"><input id="secure-password" type="password" autocomplete="new-password" placeholder="Create a password"><button class="password-eye" type="button" data-target="secure-password" aria-label="Show password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+            <div class="password-strength-row"><div class="strength-bars" aria-label="Password strength"><i></i><i></i><i></i><i></i></div><span id="password-strength-label" class="password-strength-label"></span></div>
+            <p id="password-guidance" class="security-hint">Use 8+ characters with upper and lower case letters and a number or symbol.</p>
+          </div>
+          <div class="password-step-field">
+            <label class="mono-field-label" for="secure-password-confirm">Confirm password</label>
+            <div class="onboarding-password-input"><input id="secure-password-confirm" type="password" autocomplete="new-password" placeholder="Repeat your password"></div>
+            <p id="password-match" class="security-hint" aria-live="polite"></p>
+          </div>
+          <button id="password-understood" class="design-checkbox" type="button" aria-pressed="false">
+            <span class="checkbox-square"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+            <span>I understand PQ Wallet can’t reset this password.</span>
+          </button>
+          <p id="password-error" class="password-step-error" role="alert" hidden></p>
+        </div>
+      </section>
+
+      <section id="truths-screen" class="design-screen truths-screen" aria-labelledby="truths-title" hidden>
+        <div class="screen-column truths-copy">
+          <div class="eyebrow">03 — Before we show you</div>
+          <h1 id="truths-title" class="display-title smaller-title">Read this once. <em>Carefully.</em></h1>
+          <p class="screen-subtitle">Tap each statement to confirm you understand it.</p>
+          <div class="stage-actions">
+            <button id="show-phrase" class="cream-button" type="button" disabled>Show my phrase <span aria-hidden="true">→</span></button>
+            <button id="truths-back" class="text-link" type="button">Back</button>
+          </div>
+        </div>
+        <div class="truth-list" role="group" aria-label="Important wallet facts">
+          <button class="truth-card" type="button" data-truth="0" aria-pressed="false">
+            <span class="truth-number">1</span>
+            <span class="truth-copy"><strong>These 24 words are your wallet.</strong><small>Whoever holds them can spend everything. No password needed.</small></span>
+            <span class="truth-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+          </button>
+          <button class="truth-card" type="button" data-truth="1" aria-pressed="false">
+            <span class="truth-number">2</span>
+            <span class="truth-copy"><strong>Nobody can recover them. Not even us.</strong><small>No reset button, no support ticket, no backdoor.</small></span>
+            <span class="truth-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+          </button>
+          <button class="truth-card" type="button" data-truth="2" aria-pressed="false">
+            <span class="truth-number">3</span>
+            <span class="truth-copy"><strong>Paper beats screens.</strong><small>Never photograph them, email them, or type them into a website.</small></span>
+            <span class="truth-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+          </button>
+        </div>
+      </section>
+
+      <section id="phrase-screen" class="design-screen phrase-screen" aria-labelledby="phrase-title" hidden>
+        <div class="screen-column phrase-copy">
+          <div class="eyebrow">04 — Your secret phrase</div>
+          <h1 id="phrase-title" class="display-title phrase-title">Twenty-four words. <em>Your whole wallet.</em></h1>
+          <p class="screen-subtitle">Write them down in order, on paper. Then we’ll quiz you. Choose how you want to keep them:</p>
+          <div class="backup-methods" role="group" aria-label="Choose a recovery phrase backup method">
+            <button class="backup-method" type="button" data-method="paper" aria-pressed="false"><span><strong>Write it on paper</strong><small>Pen, in order, stored somewhere only you know.</small></span><b class="method-tag best">BEST</b></button>
+            <button class="backup-method" type="button" data-method="print" aria-pressed="false"><span><strong>Print a recovery card</strong><small>A printable card with 24 numbered blanks.</small></span><b class="method-tag good">GOOD</b></button>
+            <button class="backup-method" type="button" data-method="clipboard" aria-pressed="false"><span><strong>Copy to clipboard</strong><small>Other apps can read your clipboard.</small></span><b class="method-tag risky">RISKY</b></button>
+          </div>
+          <div class="stage-actions phrase-stage-actions">
+            <button id="phrase-saved" class="cream-button" type="button" disabled>I’ve saved it <span aria-hidden="true">→</span></button>
+            <button id="phrase-back" class="text-link" type="button">Back</button>
+          </div>
+        </div>
+        <div class="phrase-display-column">
+          <div class="recovery-paper" aria-label="Recovery phrase card">
+            <div class="paper-heading"><span>RECOVERY PHRASE · 24 WORDS</span><span>KEEP OFFLINE</span></div>
+            <ol id="phrase-words" class="phrase-words" aria-label="24-word recovery phrase"></ol>
+          </div>
+          <div class="phrase-controls">
+            <button id="hold-reveal" class="hold-reveal" type="button" aria-label="Hold to reveal recovery phrase">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>Hold to reveal</span>
+            </button>
+            <button id="pin-phrase" class="text-link" type="button" aria-pressed="false">Or keep it visible</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="verify-screen" class="design-screen verify-screen" aria-labelledby="verify-title" hidden>
+        <div class="screen-column verify-copy">
+          <div class="eyebrow">05 — Quick check</div>
+          <h1 id="verify-title" class="display-title smaller-title">Prove you were <em>listening.</em></h1>
+          <p class="screen-subtitle">Pick the right word for each position. Wrong? Check your paper.</p>
+          <div class="stage-actions verify-actions">
+            <button id="verify-continue" class="cream-button" type="button" disabled>Continue <span aria-hidden="true">→</span></button>
+            <button id="peek-phrase" class="text-link" type="button">Peek at my phrase again</button>
+          </div>
+        </div>
+        <div id="verification-questions" class="verification-questions" aria-label="Recovery phrase check"></div>
+      </section>
+
+      <section id="ready-screen" class="design-screen ready-screen" aria-labelledby="ready-title" hidden>
+        <div class="screen-column ready-copy">
+          <div id="ready-eyebrow" class="eyebrow">06 — Ready</div>
+          <h1 id="ready-title" class="display-title ready-title"><span id="ready-title-leading">You’re</span> <em id="ready-title-em">in.</em></h1>
+          <p id="ready-subtitle" class="screen-subtitle">Your wallet is created and your phrase is backed up. Pin PQ Wallet to your toolbar so it’s always one click away.</p>
+          <p class="ready-caption">YOU CAN CLOSE THIS TAB WHEN YOU’RE DONE.</p>
+        </div>
+        <div class="ready-art-column">
+          <div class="pin-guide">
+            <div class="pin-browser-card">
+              <div class="browser-dots"><i></i><i></i><i></i></div>
+              <div class="browser-address mono">welcome · PQ Wallet</div>
+              <div class="browser-extension-icon" title="Extensions"><svg viewBox="0 0 24 24"><path d="M14 4h3a1 1 0 0 1 1 1v3a2 2 0 1 1 0 4v3a1 1 0 0 1-1 1h-3a2 2 0 1 0-4 0H7a1 1 0 0 1-1-1v-3a2 2 0 1 0 0-4V5a1 1 0 0 1 1-1h3a2 2 0 1 1 4 0z"/></svg></div>
+              <a id="open-wallet-icon" class="browser-wallet-icon" href="#wallet" aria-label="Open PQ Wallet"><img src="icons/pq-owl-mark.svg" alt=""></a>
+            </div>
+            <div class="pin-steps">
+              <div><span>01</span>Click the puzzle icon</div>
+              <div><span>02</span>Pin PQ Wallet</div>
+              <div class="current"><span>03</span>Click its icon to open your wallet</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div id="onboarding-toast" class="onboarding-toast" role="status" aria-live="polite" hidden></div>
+    </main>
+
+    <section id="print-card" class="print-card" aria-label="Printable blank recovery card" hidden>
+      <header><span>PQ WALLET</span><span>RECOVERY PHRASE · 24 WORDS</span></header>
+      <p>Write each word in order. Keep this card somewhere private and secure.</p>
+      <ol id="print-word-blanks"></ol>
+      <footer>Anyone with these words can spend the bitcoin in this wallet.</footer>
+    </section>
+    <script type="module" src="onboarding.js"></script>
+  </body>
+</html>

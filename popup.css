@@ -17,6 +17,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .security-hero { padding: 0 0 2px; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .security-mark { width: 54px; height: 54px; margin-bottom: 12px; display: grid; place-items: center; border: 1px solid #8d6bff55; border-radius: 18px; background: radial-gradient(circle, #8d6bff33, #201b41); box-shadow: 0 0 28px #8d6bff20; }
 .security-mark img { width: 54px; height: 54px; }
+.security-logo-animation { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center 42%; border-radius: 0; transform: scale(1.17); }
+.unlock-panel .security-mark { overflow: hidden; border: 0; border-radius: 50%; background: #09080f; box-shadow: none; }
 .security-eyebrow { display: none; }
 .security-hero h1 { margin: 0; color: #f4f3ff; font-size: 23px; line-height: 1.2; letter-spacing: -.035em; }
 .security-hero > p:last-child { max-width: 290px; margin: 7px 0 0; color: #a09eb9; font-size: 12px; line-height: 1.45; }
@@ -44,6 +46,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .security-primary > svg { width: 18px; height: 18px; flex: 0 0 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .security-primary:hover:not(:disabled) { filter: brightness(1.09); }
 .security-primary:disabled { opacity: .42; cursor: not-allowed; box-shadow: none; }
+.seed-setup { gap: 12px; padding-top: 24px; }
+.seed-setup .security-hero { gap: 0; }
+.seed-setup .security-mark { width: 44px; height: 44px; margin-bottom: 10px; border-radius: 14px; }
+.seed-setup .security-mark img { width: 44px; height: 44px; }
+.seed-setup .security-hero h1 { font-size: 21px; }
+.seed-setup .security-hero > p:last-child { margin-top: 5px; }
+.seed-words { margin: 0; padding: 11px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; border: 1px solid #29283f; border-radius: 13px; background: #14141f; list-style: none; }
+.seed-words li { min-width: 0; display: flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.seed-words li span { width: 14px; flex: 0 0 14px; color: #77758e; font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; }
+.seed-words li strong { overflow: hidden; color: #f4f3ff; font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; }
+.security-secondary { min-height: 36px; align-self: flex-start; padding: 0 12px; border: 1px solid #34334e; border-radius: 10px; color: #c9cae0; background: #1b1b2b; font-size: 11px; font-weight: 600; }
+.security-secondary:hover { color: #fff; background: #23233a; }
+.seed-setup .security-ack { padding: 9px 10px; }
+.seed-setup .security-error { margin: -5px 0 0; }
 .security-text-button { align-self: center; padding: 4px 10px; border: 0; color: #aaa1ed; background: transparent; font-size: 11px; font-weight: 600; }
 .security-text-button:hover { color: #d7d5f0; }
 .security-footnote { margin: auto 0 0; padding-top: 2px; color: #77758e; font-size: 10px; line-height: 1.45; text-align: center; }
@@ -53,7 +69,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .security-dialog-mark { width: 40px; height: 4px; margin: 0 auto 13px; border-radius: 3px; background: #33334f; }
 .security-dialog h2 { margin: 0; font-size: 18px; }
 .security-dialog p { margin: 9px 0 16px; color: #a09eb9; font-size: 12px; line-height: 1.5; }
-.security-dialog .security-primary { width: 100%; }
+.security-dialog-danger, .security-dialog-cancel { width: 100%; min-height: 48px; margin-top: 10px; border: 1px solid #fb718577; border-radius: 12px; color: #fb7185; background: #2a1b27; font-size: 13px; font-weight: 650; }
+.security-dialog-cancel { border-color: #2a2840; color: #c9c7dc; background: transparent; }
 .security-success { min-height: 0; flex: 1; padding: 20px; display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; background: radial-gradient(75% 34% at 50% 37%, #174c3c28, transparent 100%); }
 .security-success-content { margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 7px; text-align: center; }
 .security-success-mark { width: 90px; height: 90px; margin-bottom: 8px; display: grid; place-items: center; border: 1px solid #35cf9b80; border-radius: 50%; color: #52d6a0; background: #14332c99; box-shadow: 0 0 48px #35cf9b1c; }

@@ -25,8 +25,11 @@ with PBKDF2-SHA-256 and AES-256-GCM. The unlock credential is kept in
 Chrome closes. Existing plaintext vault records are encrypted when the
 password is first created. Losing both the wallet password and an encrypted
 backup makes those vault keys unrecoverable. The extension sends balance,
-UTXO, and fee lookups to Mempool.space, and broadcasts only after the user
-presses the broadcast button.
+UTXO, and fee lookups to Mempool.space. During recovery phrase scans, it checks
+derived addresses with Mempool.space and falls back to Blockstream Esplora when
+a provider is throttled or temporarily unavailable. Each provider used can see
+the queried addresses and request IP. Transactions are broadcast only after the
+user presses the broadcast button.
 
 Settings includes an encrypted backup export and import. The backup encrypts
 vault records, recent-history cache, and wallet defaults with AES-GCM using a

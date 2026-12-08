@@ -1,3 +1,5 @@
+if (new URLSearchParams(location.search).has('fullscreen')) document.body.classList.add('tabbed');
+
 const NETWORK_KEY = 'pq-wallet-active-network-v1';
 const LEVEL_KEY = 'pq-wallet-default-pqsb-level-v1';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
@@ -37,6 +39,8 @@ let sendFeeEstimateReady = false;
 let sendFeeEstimateRequestId = 0;
 let receiveCopyResetTimer = null;
 let refreshGeneration = 0;
+let onboardingMnemonic = '';
+let attachingRecoveryPhrase = false;
 
 function showView(view) {
   byId('security-view').hidden = true;
@@ -48,6 +52,7 @@ function showSecurity(mode) {
   byId('security-view').hidden = false;
   byId('security-loading').hidden = true;
   byId('password-setup').hidden = mode !== 'setup';
+  byId('seed-setup').hidden = mode !== 'seed';
   byId('password-unlock').hidden = mode !== 'unlock';
   byId('password-success').hidden = mode !== 'success';
   for (const id of ['home-view', 'receive-view', 'send-view']) byId(id).hidden = true;
@@ -887,7 +892,12 @@ byId('send-open').addEventListener('click', () => openSend());
 byId('receive-open').addEventListener('click', () => receive().catch((error) => showBalanceStatus(error.message || 'Could not open receive.')));
 byId('empty-receive').addEventListener('click', () => receive().catch((error) => showBalanceStatus(error.message || 'Could not open receive.')));
 const settingsDrawer = byId('settings-drawer');
-function closeSettingsDrawer() { settingsDrawer.classList.remove('is-open'); settingsDrawer.setAttribute('aria-hidden', 'true'); settingsDrawer.inert = true; }
+function closeSettingsDrawer() {
+  if (settingsDrawer.contains(document.activeElement)) byId('settings-open').focus({ preventScroll: true });
+  settingsDrawer.classList.remove('is-open');
+  settingsDrawer.setAttribute('aria-hidden', 'true');
+  settingsDrawer.inert = true;
+}
 byId('settings-open').addEventListener('click', () => { settingsDrawer.inert = false; settingsDrawer.setAttribute('aria-hidden', 'false'); requestAnimationFrame(() => settingsDrawer.classList.add('is-open')); });
 byId('drawer-close').addEventListener('click', closeSettingsDrawer);
 byId('settings-drawer-backdrop').addEventListener('click', closeSettingsDrawer);
@@ -1186,6 +1196,64 @@ function updatePasswordSetup() {
   byId('create-wallet-password').disabled = !checks.every(Boolean) || !matches || !byId('password-ack').checked;
 }
 
+function beginSeedSetup() {
+  onboardingMnemonic = generateMnemonic(wordlist, 256);
+  attachingRecoveryPhrase = false;
+  byId('seed-setup-title').textContent = 'Back up your wallet';
+  byId('seed-setup-description').textContent = 'These 24 words derive your PQSB vault keys. Write them down in order and store them offline.';
+  byId('seed-continue').querySelector('span').textContent = 'Continue';
+  byId('seed-words').replaceChildren(...onboardingMnemonic.split(' ').map((word, index) => {
+    const item = document.createElement('li');
+    item.innerHTML = `<span>${index + 1}</span><strong></strong>`;
+    item.querySelector('strong').textContent = word;
+    return item;
+  }));
+  byId('seed-saved').checked = false;
+  byId('seed-continue').disabled = true;
+  showSecurity('seed');
+}
+function beginSeedAttachment() {
+  onboardingMnemonic = generateMnemonic(wordlist, 256);
+  attachingRecoveryPhrase = true;
+  byId('seed-setup-title').textContent = 'Add a recovery key';
+  byId('seed-setup-description').textContent = 'This phrase derives new PQSB vault keys. Keep an encrypted backup of your existing vault records too.';
+  byId('seed-continue').querySelector('span').textContent = 'Save recovery key';
+  byId('seed-words').replaceChildren(...onboardingMnemonic.split(' ').map((word, index) => {
+    const item = document.createElement('li');
+    item.innerHTML = `<span>${index + 1}</span><strong></strong>`;
+    item.querySelector('strong').textContent = word;
+    return item;
+  }));
+  byId('seed-saved').checked = false;
+  byId('seed-continue').disabled = true;
+  showSecurity('seed');
+}
+byId('seed-saved').addEventListener('change', () => { byId('seed-continue').disabled = !byId('seed-saved').checked; });
+byId('seed-continue').addEventListener('click', async () => {
+  if (!byId('seed-saved').checked) return;
+  if (!attachingRecoveryPhrase) { showSecurity('setup'); byId('setup-password').focus(); return; }
+  const button = byId('seed-continue');
+  button.disabled = true;
+  button.querySelector('span').textContent = 'Saving recovery key…';
+  byId('seed-error').hidden = true;
+  try {
+    const result = await sendMessage({ type: 'pqsb:attach-recovery-phrase', mnemonic: onboardingMnemonic });
+    if (!result?.ok) throw new Error(result?.error || 'Could not save this recovery key.');
+    onboardingMnemonic = '';
+    byId('seed-words').replaceChildren();
+    await initializeWalletContent();
+  } catch (error) {
+    byId('seed-error').textContent = error instanceof Error ? error.message : 'Could not save this recovery key.';
+    byId('seed-error').hidden = false;
+    button.querySelector('span').textContent = 'Save recovery key';
+    button.disabled = !byId('seed-saved').checked;
+  }
+});
+byId('copy-seed').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(onboardingMnemonic); byId('copy-seed').textContent = 'Copied'; }
+  catch { byId('seed-error').textContent = 'Clipboard unavailable. Write down the words in order.'; byId('seed-error').hidden = false; }
+});
+
 for (const id of ['setup-password', 'confirm-password']) byId(id).addEventListener('input', updatePasswordSetup);
 byId('password-ack').addEventListener('change', updatePasswordSetup);
 document.querySelectorAll('.password-visibility').forEach((button) => button.addEventListener('click', () => {
@@ -1205,9 +1273,12 @@ byId('create-wallet-password').addEventListener('click', async () => {
   button.querySelector('span').textContent = 'Creating password…';
   byId('setup-error').hidden = true;
   try {
-    const result = await sendMessage({ type: 'pqsb:create-wallet-password', passphrase });
+    const result = await sendMessage({ type: 'pqsb:create-wallet-password', passphrase, mnemonic: onboardingMnemonic });
     if (!result?.ok) throw new Error(result?.error || 'Could not encrypt this wallet.');
     walletCreated = true;
+    onboardingMnemonic = '';
+    byId('seed-words').replaceChildren();
+    byId('copy-seed').textContent = 'Copy phrase';
     byId('setup-password').value = '';
     byId('confirm-password').value = '';
     byId('password-ack').checked = false;
@@ -1249,6 +1320,12 @@ byId('unlock-wallet').addEventListener('click', async () => {
     const result = await sendMessage({ type: 'pqsb:unlock-wallet', passphrase });
     if (!result?.ok) throw new Error(result?.error || 'Could not unlock this wallet.');
     byId('unlock-password').value = '';
+    const state = await sendMessage({ type: 'pqsb:wallet-state' });
+    if (!state?.ok) throw new Error(state?.error || 'Could not check the wallet profile.');
+    if (state.onboardingComplete === false) {
+      await chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html?resume=1') });
+      return;
+    }
     await initializeWalletContent();
   } catch (error) {
     byId('unlock-error').querySelector('span').textContent = error instanceof Error ? error.message : 'Could not unlock this wallet.';
@@ -1262,6 +1339,33 @@ byId('unlock-wallet').addEventListener('click', async () => {
 });
 byId('forgot-password').addEventListener('click', () => byId('forgot-password-dialog').showModal());
 byId('forgot-password-close').addEventListener('click', () => byId('forgot-password-dialog').close());
+byId('forgot-password-erase').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  const copy = byId('forgot-password-copy');
+  const originalCopy = copy.textContent;
+  button.disabled = true;
+  button.textContent = 'Erasing wallet…';
+  try {
+    const response = await new Promise((resolve, reject) => {
+      chrome.runtime.sendMessage({ type: 'pqsb:erase-wallet' }, (result) => {
+        const error = chrome.runtime.lastError;
+        if (error) reject(new Error(error.message));
+        else resolve(result);
+      });
+    });
+    if (!response?.ok || response.erased !== true) throw new Error(response?.error || 'Could not erase this wallet.');
+    byId('forgot-password-dialog').close();
+    await chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html?restore=1') });
+  } catch (error) {
+    copy.textContent = error instanceof Error ? error.message : 'Could not erase this wallet. Try again.';
+    button.textContent = 'Try again';
+    button.disabled = false;
+  }
+  if (!button.disabled) setTimeout(() => {
+    copy.textContent = originalCopy;
+    button.textContent = 'Erase wallet and restore';
+  }, 4000);
+});
 byId('forgot-password-dialog').addEventListener('click', (event) => {
   if (event.target === byId('forgot-password-dialog')) byId('forgot-password-dialog').close();
 });
@@ -1289,13 +1393,24 @@ async function initialize() {
   const state = await sendMessage({ type: 'pqsb:wallet-state' });
   if (!state?.ok) throw new Error(state?.error || 'Could not check wallet security.');
   if (!state.initialized) {
-    showSecurity('setup');
-    byId('setup-password').focus();
+    if (!state.hasLegacyVaults) {
+      await chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html') });
+      return;
+    }
+    beginSeedSetup();
     return;
   }
   if (!state.unlocked) {
     showSecurity('unlock');
     byId('unlock-password').focus();
+    return;
+  }
+  if (!state.hasKeyring) {
+    beginSeedAttachment();
+    return;
+  }
+  if (state.onboardingComplete === false) {
+    await chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html?resume=1') });
     return;
   }
   await initializeWalletContent();
@@ -1305,3 +1420,4 @@ initialize().catch((error) => {
   byId('security-loading').textContent = error instanceof Error ? error.message : 'Could not load wallet.';
   byId('security-loading').hidden = false;
 });
+import { generateMnemonic, wordlist } from './src/bip39.js';

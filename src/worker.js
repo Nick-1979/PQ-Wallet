@@ -1,11 +1,42 @@
 import { loadPqsbWasm } from './pqsb-wasm.js';
+import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecoveryPhrase, seedFromRecoveryPhrase } from './keyring.js';
 
 let corePromise;
 let lockWriteQueue = Promise.resolve();
+let nextRecoveryRequestAt = 0;
+const recoveryProviderCooldownUntil = new Map();
+const recoveryProviderBackoffMs = new Map();
 const LOCKS_KEY = 'pq-wallet-pqsb-locks-v1';
 const WALLET_KEY = 'pq-wallet-encrypted-wallet-v1';
 const SESSION_KEY = 'pq-wallet-unlock-session-v1';
+const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
+const SNAPSHOT_KEY = 'pq-wallet-network-snapshots-v1';
 const PBKDF2_ITERATIONS = 600_000;
+const RECOVERY_NETWORK_KEY = 'pq-wallet-active-network-v1';
+const RECOVERY_LEVEL_KEY = 'pq-wallet-default-pqsb-level-v1';
+const RECOVERY_LEVELS = [64, 72, 80, 87, 88, 95];
+const RECOVERY_NETWORKS = ['mainnet', 'testnet4'];
+const RECOVERY_PROVIDERS = [
+  {
+    id: 'mempool',
+    bases: {
+      mainnet: 'https://mempool.space/api',
+      testnet4: 'https://mempool.space/testnet4/api',
+    },
+  },
+  {
+    id: 'blockstream',
+    bases: {
+      mainnet: 'https://blockstream.info/api',
+      testnet4: 'https://blockstream.info/testnet4/api',
+    },
+  },
+];
+const RECOVERY_SCAN_MAX_INDEX = 1000;
+const RECOVERY_REQUEST_INTERVAL_MS = 500;
+const RECOVERY_PROVIDER_BACKOFF_MS = 30_000;
+const RECOVERY_PROVIDER_BACKOFF_MAX_MS = 5 * 60_000;
+const RECOVERY_AUTO_BACKOFF_ROUNDS = 2;
 let cachedPassphrase = null;
 let cachedKey = null;
 
@@ -41,7 +72,25 @@ async function sessionPassphrase() {
   return cachedPassphrase;
 }
 
-async function decryptVaults(config, passphrase) {
+function parseWalletPayload(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Encrypted wallet data is invalid. Restore from a backup.');
+  }
+  if (value.format === 'pq-wallet-keyring-v1') {
+    if (!value.vaults || typeof value.vaults !== 'object' || Array.isArray(value.vaults)
+      || (value.seed != null && !/^[0-9a-f]{128}$/i.test(value.seed))
+      || (value.seed != null && Number(value.derivationVersion) !== 1)
+      || (value.seed == null && Number(value.derivationVersion) !== 0)
+      || !Number.isSafeInteger(Number(value.nextIndex)) || Number(value.nextIndex) < 0 || Number(value.nextIndex) >= 0x80000000) {
+      throw new Error('Encrypted wallet keyring data is invalid. Restore from a backup.');
+    }
+    return value;
+  }
+  // Read wallets created before the deterministic keyring format was added.
+  return { format: 'pq-wallet-keyring-v1', derivationVersion: 0, seed: null, nextIndex: 0, vaults: value };
+}
+
+async function decryptWallet(config, passphrase) {
   const key = await deriveWalletKey(passphrase, fromBase64(config.salt), ['encrypt', 'decrypt']);
   let plaintext;
   try {
@@ -49,48 +98,49 @@ async function decryptVaults(config, passphrase) {
   } catch {
     throw new Error('That password did not unlock this wallet. Try again.');
   }
-  const vaults = JSON.parse(new TextDecoder().decode(plaintext));
-  if (!vaults || typeof vaults !== 'object' || Array.isArray(vaults)) throw new Error('Encrypted wallet data is invalid. Restore from a backup.');
-  return { vaults, key };
+  const wallet = parseWalletPayload(JSON.parse(new TextDecoder().decode(plaintext)));
+  return { wallet, key };
 }
 
-async function readLocks() {
+async function readWallet() {
   const stored = await chrome.storage.local.get([WALLET_KEY, LOCKS_KEY]);
   const config = stored[WALLET_KEY];
   if (!config) {
-    if (stored[LOCKS_KEY] && typeof stored[LOCKS_KEY] === 'object' && !Array.isArray(stored[LOCKS_KEY])) return stored[LOCKS_KEY];
-    return {};
+    const vaults = stored[LOCKS_KEY] && typeof stored[LOCKS_KEY] === 'object' && !Array.isArray(stored[LOCKS_KEY]) ? stored[LOCKS_KEY] : {};
+    return { format: 'pq-wallet-keyring-v1', derivationVersion: 0, seed: null, nextIndex: 0, vaults };
   }
   const passphrase = await sessionPassphrase();
   if (!cachedKey) {
-    const unlocked = await decryptVaults(config, passphrase);
+    const unlocked = await decryptWallet(config, passphrase);
     cachedKey = unlocked.key;
-    return unlocked.vaults;
+    return unlocked.wallet;
   }
   try {
     const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(config.iv) }, cachedKey, fromBase64(config.ciphertext));
-    const vaults = JSON.parse(new TextDecoder().decode(plaintext));
-    if (!vaults || typeof vaults !== 'object' || Array.isArray(vaults)) throw new Error();
-    return vaults;
+    return parseWalletPayload(JSON.parse(new TextDecoder().decode(plaintext)));
   } catch {
     cachedKey = null;
-    const unlocked = await decryptVaults(config, passphrase);
+    const unlocked = await decryptWallet(config, passphrase);
     cachedKey = unlocked.key;
-    return unlocked.vaults;
+    return unlocked.wallet;
   }
 }
 
-async function writeLocks(locks) {
+async function writeWallet(wallet) {
   const stored = await chrome.storage.local.get(WALLET_KEY);
   const config = stored[WALLET_KEY];
   if (!config) throw new Error('Create a wallet password before saving vaults.');
   const passphrase = await sessionPassphrase();
-  if (!cachedKey) cachedKey = (await decryptVaults(config, passphrase)).key;
+  if (!cachedKey) cachedKey = (await decryptWallet(config, passphrase)).key;
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const plaintext = new TextEncoder().encode(JSON.stringify(locks));
+  const plaintext = new TextEncoder().encode(JSON.stringify(wallet));
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cachedKey, plaintext);
   await chrome.storage.local.set({ [WALLET_KEY]: { ...config, iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)) } });
   await chrome.storage.local.remove(LOCKS_KEY);
+}
+
+async function readLocks() {
+  return (await readWallet()).vaults;
 }
 
 async function createWalletPassword(message) {
@@ -100,11 +150,19 @@ async function createWalletPassword(message) {
   }
   const stored = await chrome.storage.local.get([WALLET_KEY, LOCKS_KEY]);
   if (stored[WALLET_KEY]) throw new Error('A wallet password is already set. Unlock the wallet instead.');
+  const onboardingPending = message.onboardingPending === true;
+  const mnemonic = normalizeRecoveryPhrase(message.mnemonic);
+  const seed = await seedFromRecoveryPhrase(mnemonic);
+  const seedHex = toHex(seed);
+  seed.fill(0);
   const locks = stored[LOCKS_KEY] && typeof stored[LOCKS_KEY] === 'object' && !Array.isArray(stored[LOCKS_KEY]) ? stored[LOCKS_KEY] : {};
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveWalletKey(passphrase, salt, ['encrypt', 'decrypt']);
-  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(locks)));
+  const wallet = keyringFormat(seedHex, locks, 0);
+  wallet.onboardingComplete = !onboardingPending;
+  if (onboardingPending) wallet.pendingMnemonic = mnemonic;
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(wallet)));
   await chrome.storage.local.set({ [WALLET_KEY]: {
     version: 1, kdf: 'PBKDF2-SHA-256', iterations: PBKDF2_ITERATIONS,
     cipher: 'AES-256-GCM', salt: toBase64(salt), iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)),
@@ -113,7 +171,20 @@ async function createWalletPassword(message) {
   await chrome.storage.session.set({ [SESSION_KEY]: passphrase });
   cachedPassphrase = passphrase;
   cachedKey = key;
-  return { migratedVaults: Object.keys(locks).length };
+  return { migratedVaults: Object.keys(locks).length, hasKeyring: true };
+}
+
+async function attachRecoveryPhrase(message) {
+  const seed = await seedFromRecoveryPhrase(message.mnemonic);
+  const seedHex = toHex(seed);
+  seed.fill(0);
+  return updateWallet((wallet) => {
+    if (wallet.seed) throw new Error('This wallet already has a recovery keyring.');
+    wallet.seed = seedHex;
+    wallet.derivationVersion = 1;
+    wallet.nextIndex = 0;
+    return { hasKeyring: true };
+  });
 }
 
 async function unlockWallet(message) {
@@ -121,7 +192,7 @@ async function unlockWallet(message) {
   const stored = await chrome.storage.local.get(WALLET_KEY);
   const config = stored[WALLET_KEY];
   if (!config) throw new Error('This wallet has not been set up yet. Create a password first.');
-  const { key } = await decryptVaults(config, passphrase);
+  const { key } = await decryptWallet(config, passphrase);
   await chrome.storage.session.set({ [SESSION_KEY]: passphrase });
   cachedPassphrase = passphrase;
   cachedKey = key;
@@ -133,9 +204,15 @@ async function walletState() {
   if (!stored[WALLET_KEY]) return { initialized: false, hasLegacyVaults: Boolean(stored[LOCKS_KEY] && Object.keys(stored[LOCKS_KEY]).length) };
   try {
     const passphrase = await sessionPassphrase();
-    const { key } = await decryptVaults(stored[WALLET_KEY], passphrase);
+    const { wallet, key } = await decryptWallet(stored[WALLET_KEY], passphrase);
     cachedKey = key;
-    return { initialized: true, unlocked: true };
+    return {
+      initialized: true,
+      unlocked: true,
+      hasKeyring: Boolean(wallet.seed),
+      derivationVersion: wallet.derivationVersion || 0,
+      onboardingComplete: wallet.onboardingComplete !== false,
+    };
   } catch {
     cachedPassphrase = null;
     cachedKey = null;
@@ -144,15 +221,50 @@ async function walletState() {
   }
 }
 
-function updateLocks(mutator) {
+async function eraseWallet() {
   const task = lockWriteQueue.then(async () => {
-    const locks = await readLocks();
-    const result = await mutator(locks);
-    await writeLocks(locks);
+    cachedPassphrase = null;
+    cachedKey = null;
+    await chrome.storage.local.remove([WALLET_KEY, LOCKS_KEY, HISTORY_KEY, SNAPSHOT_KEY]);
+    await chrome.storage.session.remove(SESSION_KEY);
+    return { erased: true };
+  });
+  lockWriteQueue = task.catch(() => {});
+  return task;
+}
+
+async function getOnboardingPhrase() {
+  const wallet = await readWallet();
+  if (wallet.onboardingComplete !== false || typeof wallet.pendingMnemonic !== 'string') {
+    throw new Error('No unfinished wallet setup was found.');
+  }
+  return { mnemonic: wallet.pendingMnemonic };
+}
+
+async function completeOnboarding() {
+  return updateWallet((wallet) => {
+    if (wallet.onboardingComplete === false && typeof wallet.pendingMnemonic !== 'string') {
+      throw new Error('The saved recovery phrase is missing. Do not continue wallet setup.');
+    }
+    wallet.onboardingComplete = true;
+    delete wallet.pendingMnemonic;
+    return { onboardingComplete: true };
+  });
+}
+
+function updateWallet(mutator) {
+  const task = lockWriteQueue.then(async () => {
+    const wallet = await readWallet();
+    const result = await mutator(wallet);
+    await writeWallet(wallet);
     return result;
   });
   lockWriteQueue = task.catch(() => {});
   return task;
+}
+
+function updateLocks(mutator) {
+  return updateWallet((wallet) => mutator(wallet.vaults, wallet));
 }
 
 function toHex(bytes) {
@@ -160,28 +272,211 @@ function toHex(bytes) {
 }
 
 async function createLock(message) {
-  const entropy = crypto.getRandomValues(new Uint8Array(32));
-  const core = await (corePromise ??= loadPqsbWasm());
-  const generated = core.run({
-    action: 'create-lock',
-    level: Number(message.level),
-    networkId: message.networkId,
-    entropy: toHex(entropy),
+  return updateWallet(async (wallet) => {
+    if (!wallet.seed) throw new Error('This wallet has no recovery keyring. Create a new wallet with a recovery phrase to make PQSB vaults.');
+    const index = wallet.nextIndex;
+    if (index >= 0x7fffffff) throw new Error('This wallet has reached its PQSB vault derivation limit.');
+    const level = Number(message.level);
+    const networkId = message.networkId;
+    const { entropy, path } = deriveVaultEntropy(wallet.seed, { networkId, level, index });
+    const core = await (corePromise ??= loadPqsbWasm());
+    const entropyHex = toHex(entropy);
+    entropy.fill(0);
+    const generated = core.run({ action: 'create-lock', level, networkId, entropy: entropyHex });
+    wallet.nextIndex = index + 1;
+    const id = crypto.randomUUID();
+    const label = typeof message.label === 'string' ? message.label.trim().slice(0, 40) : '';
+    const metadata = {
+      id,
+      label: label || `PQSB · Level ${generated.level}`,
+      address: generated.address,
+      level: generated.level,
+      networkId: generated.networkId,
+      ownerUserId: typeof message.userId === 'string' ? message.userId : null,
+      derivationIndex: index,
+      derivationVersion: wallet.derivationVersion,
+      derivationPath: path,
+      createdAt: new Date().toISOString(),
+      spentBy: null,
+    };
+    wallet.vaults[id] = { ...metadata, lock: generated.lock };
+    return metadata;
   });
-  const id = crypto.randomUUID();
-  const label = typeof message.label === 'string' ? message.label.trim().slice(0, 40) : '';
-  const metadata = {
-    id,
-    label: label || `PQSB · Level ${generated.level}`,
-    address: generated.address,
-    level: generated.level,
-    networkId: generated.networkId,
-    ownerUserId: typeof message.userId === 'string' ? message.userId : null,
-    createdAt: new Date().toISOString(),
-    spentBy: null,
-  };
-  await updateLocks((locks) => { locks[id] = { ...metadata, lock: generated.lock }; });
-  return metadata;
+}
+
+function retryAfterMilliseconds(response) {
+  const value = response.headers.get('Retry-After');
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.ceil(seconds * 1000);
+  const date = Date.parse(value || '');
+  return Number.isFinite(date) && date > Date.now() ? date - Date.now() : RECOVERY_PROVIDER_BACKOFF_MS;
+}
+
+async function waitForRecoveryRequestSlot() {
+  const now = Date.now();
+  const wait = Math.max(0, nextRecoveryRequestAt - now);
+  nextRecoveryRequestAt = now + wait + RECOVERY_REQUEST_INTERVAL_MS;
+  if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+}
+
+function cooldownRecoveryProvider(providerId, retryAfterMs) {
+  const previous = recoveryProviderBackoffMs.get(providerId) || RECOVERY_PROVIDER_BACKOFF_MS;
+  const cooldown = Math.max(retryAfterMs || 0, previous);
+  recoveryProviderBackoffMs.set(providerId, Math.min(RECOVERY_PROVIDER_BACKOFF_MAX_MS, cooldown * 2));
+  recoveryProviderCooldownUntil.set(providerId, Date.now() + cooldown);
+}
+
+async function fetchAddressHistory(provider, networkId, address) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const response = await fetch(`${provider.bases[networkId]}/address/${encodeURIComponent(address)}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (response.status === 429) {
+      const error = new Error('Provider rate limited the request.');
+      error.retryAfterMs = retryAfterMilliseconds(response);
+      throw error;
+    }
+    if (!response.ok) {
+      const error = new Error(`Address history request failed (HTTP ${response.status}).`);
+      error.retryAfterMs = response.status === 429 || response.status >= 500
+        ? retryAfterMilliseconds(response)
+        : RECOVERY_PROVIDER_BACKOFF_MS;
+      throw error;
+    }
+    const details = await response.json();
+    const chainCount = Number(details?.chain_stats?.tx_count);
+    const mempoolCount = Number(details?.mempool_stats?.tx_count);
+    if (!Number.isFinite(chainCount) || !Number.isFinite(mempoolCount) || chainCount < 0 || mempoolCount < 0) {
+      const error = new Error('Address history response was invalid.');
+      error.retryAfterMs = RECOVERY_PROVIDER_BACKOFF_MS;
+      throw error;
+    }
+    return chainCount + mempoolCount > 0;
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      const timeoutError = new Error('Address history request timed out.');
+      timeoutError.retryAfterMs = RECOVERY_PROVIDER_BACKOFF_MS;
+      throw timeoutError;
+    }
+    if (error instanceof TypeError && !error.retryAfterMs) error.retryAfterMs = RECOVERY_PROVIDER_BACKOFF_MS;
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function checkAddressHistory(networkId, address) {
+  let backoffRounds = 0;
+  let lastError = null;
+  while (backoffRounds <= RECOVERY_AUTO_BACKOFF_ROUNDS) {
+    let earliestCooldown = Number.POSITIVE_INFINITY;
+    for (const provider of RECOVERY_PROVIDERS) {
+      const cooldownUntil = recoveryProviderCooldownUntil.get(provider.id) || 0;
+      if (cooldownUntil > Date.now()) {
+        earliestCooldown = Math.min(earliestCooldown, cooldownUntil);
+        continue;
+      }
+
+      await waitForRecoveryRequestSlot();
+      try {
+        const used = await fetchAddressHistory(provider, networkId, address);
+        recoveryProviderCooldownUntil.delete(provider.id);
+        recoveryProviderBackoffMs.delete(provider.id);
+        return used;
+      } catch (error) {
+        lastError = error;
+        cooldownRecoveryProvider(provider.id, error?.retryAfterMs || RECOVERY_PROVIDER_BACKOFF_MS);
+        earliestCooldown = Math.min(earliestCooldown, recoveryProviderCooldownUntil.get(provider.id));
+      }
+    }
+
+    if (!Number.isFinite(earliestCooldown) || backoffRounds >= RECOVERY_AUTO_BACKOFF_ROUNDS) break;
+    const wait = Math.max(0, earliestCooldown - Date.now());
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    backoffRounds += 1;
+  }
+
+  const detail = lastError?.message ? ` Last issue: ${lastError.message}` : '';
+  throw new Error(`Both address-history providers are temporarily unavailable. Recovery backed off and retried automatically; retry the search shortly.${detail}`);
+}
+
+async function mapWithLimit(items, limit, callback) {
+  const results = Array(items.length);
+  let next = 0;
+  let failure = null;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length && !failure) {
+      const index = next++;
+      try {
+        results[index] = await callback(items[index], index);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+  }));
+  if (failure) throw failure;
+  return results;
+}
+
+async function scanRecoveryIndex(message) {
+  const index = Number(message.index);
+  if (!Number.isSafeInteger(index) || index < 0 || index >= RECOVERY_SCAN_MAX_INDEX) throw new Error('Recovery search reached its safe index limit. Import a backup file to recover older vaults.');
+  const wallet = await readWallet();
+  if (!wallet.seed) throw new Error('This wallet keyring is missing. Import a PQ Wallet backup to restore existing vaults.');
+  const stored = await chrome.storage.local.get([RECOVERY_NETWORK_KEY, RECOVERY_LEVEL_KEY]);
+  const preferredNetwork = RECOVERY_NETWORKS.includes(stored[RECOVERY_NETWORK_KEY]) ? stored[RECOVERY_NETWORK_KEY] : 'testnet4';
+  const preferredLevel = RECOVERY_LEVELS.includes(Number(stored[RECOVERY_LEVEL_KEY])) ? Number(stored[RECOVERY_LEVEL_KEY]) : 72;
+  const networks = [preferredNetwork, ...RECOVERY_NETWORKS.filter((network) => network !== preferredNetwork)];
+  const levels = [preferredLevel, ...RECOVERY_LEVELS.filter((level) => level !== preferredLevel)];
+  const core = await (corePromise ??= loadPqsbWasm());
+  const candidates = [];
+  for (const networkId of networks) {
+    for (const level of levels) {
+      const { entropy, path } = deriveVaultEntropy(wallet.seed, { networkId, level, index });
+      const generated = core.run({ action: 'create-lock', level, networkId, entropy: toHex(entropy) });
+      entropy.fill(0);
+      candidates.push({ networkId, level, path, generated });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  const used = await mapWithLimit(candidates, 2, async (candidate) => ({
+    candidate,
+    used: await checkAddressHistory(candidate.networkId, candidate.generated.address),
+  }));
+  const match = used.find((item) => item.used)?.candidate;
+  if (match) {
+    const record = {
+      id: crypto.randomUUID(),
+      label: `PQSB vault · Level ${match.generated.level}`,
+      address: match.generated.address,
+      level: match.generated.level,
+      networkId: match.generated.networkId,
+      ownerUserId: null,
+      derivationIndex: index,
+      derivationVersion: DERIVATION_VERSION,
+      derivationPath: match.path,
+      createdAt: new Date().toISOString(),
+      spentBy: null,
+      lock: match.generated.lock,
+    };
+    await updateWallet((current) => {
+      if (!current.seed) throw new Error('The wallet keyring changed during account search.');
+      const existing = Object.values(current.vaults).find((lock) => lock.derivationPath === record.derivationPath);
+      if (!existing) current.vaults[record.id] = record;
+      current.derivationVersion = DERIVATION_VERSION;
+      current.nextIndex = Math.max(Number(current.nextIndex) || 0, index + 1);
+      return true;
+    });
+  }
+  const current = await readWallet();
+  const foundIndexes = [...new Set(Object.values(current.vaults)
+    .filter((lock) => Number.isSafeInteger(Number(lock.derivationIndex)) && lock.derivationPath)
+    .map((lock) => Number(lock.derivationIndex)))].sort((a, b) => a - b);
+  return { index, used: Boolean(match), foundIndexes, foundCount: foundIndexes.length };
 }
 
 async function getLocks() {
@@ -262,10 +557,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     ? walletState()
     : message?.type === 'pqsb:create-wallet-password'
       ? createWalletPassword(message)
+      : message?.type === 'pqsb:get-onboarding-phrase'
+        ? getOnboardingPhrase()
+      : message?.type === 'pqsb:complete-onboarding'
+        ? completeOnboarding()
+      : message?.type === 'pqsb:attach-recovery-phrase'
+        ? attachRecoveryPhrase(message)
       : message?.type === 'pqsb:unlock-wallet'
         ? unlockWallet(message)
         : message?.type === 'pqsb:lock-wallet'
           ? (async () => { cachedPassphrase = null; cachedKey = null; await chrome.storage.session.remove(SESSION_KEY); return { locked: true }; })()
+      : message?.type === 'pqsb:erase-wallet'
+        ? eraseWallet()
       : message?.type === 'pqsb:get-locks'
         ? getLocks().then((locks) => ({ locks }))
       : message?.type === 'pqsb:import-locks'
@@ -284,6 +587,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
           return { imported, skipped };
         })
+      : message?.type === 'pqsb:scan-recovery-index'
+        ? scanRecoveryIndex(message)
       : message?.type === 'pqsb:build-script'
     ? (async () => ({ ... (await (corePromise ??= loadPqsbWasm())).run(message.request) }))()
     : message?.type === 'pqsb:create-lock'

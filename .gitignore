@@ -1,3 +1,6 @@
 engine/target/
 wasm/*.wasm
 !wasm/pqsb_core.wasm
+
+.DS_Store
+node_modules/

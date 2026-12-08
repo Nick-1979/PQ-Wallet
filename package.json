@@ -4,8 +4,18 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "build:bip39": "esbuild src/bip39-entry.js --bundle --format=esm --outfile=src/bip39.js",
+    "build:keyring": "esbuild src/keyring-entry.js --bundle --format=esm --outfile=src/keyring.js",
+    "build:crypto": "npm run build:bip39 && npm run build:keyring",
     "build:wasm": "./build-wasm.sh",
     "test:client": "node --test tests/wasm_client.test.mjs tests/worker_create_lock.test.mjs",
     "test:spend-parity": "python3 tests/parity_spend.py"
+  },
+  "dependencies": {
+    "@scure/bip32": "2.4.0",
+    "@scure/bip39": "2.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

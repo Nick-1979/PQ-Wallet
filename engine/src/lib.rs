@@ -1296,10 +1296,12 @@ fn create_lock(bits: u64, network_id: &str, entropy: &[u8]) -> Result<Value, Str
         .map(|cell| &lo + BigUint::from(*cell) * &width + rng.below(&spread))
         .collect();
     let key = BigUint::one() + rng.below(&(&order - BigUint::one()));
-    let key_bytes: [u8; 32] = key
-        .to_bytes_be()
-        .try_into()
-        .map_err(|_| "generated key has the wrong size")?;
+    let encoded_key = key.to_bytes_be();
+    if encoded_key.len() > 32 {
+        return Err("generated key exceeds 32 bytes".into());
+    }
+    let mut key_bytes = [0u8; 32];
+    key_bytes[32 - encoded_key.len()..].copy_from_slice(&encoded_key);
     let secret_key = SigningKey::from_bytes((&key_bytes).into())
         .map_err(|_| "could not construct secp256k1 key")?;
     let pubkey = secret_key.verifying_key().to_encoded_point(true);
