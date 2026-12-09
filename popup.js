@@ -889,6 +889,14 @@ byId('send-open').addEventListener('click', () => openSend());
 byId('receive-open').addEventListener('click', () => receive().catch((error) => showBalanceStatus(error.message || 'Could not open receive.')));
 byId('empty-receive').addEventListener('click', () => receive().catch((error) => showBalanceStatus(error.message || 'Could not open receive.')));
 const settingsDrawer = byId('settings-drawer');
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type !== 'pqsb:wallet-auto-locked') return;
+  closeSettingsDrawer();
+  showSecurity('unlock');
+  byId('unlock-password').value = '';
+  byId('unlock-error').textContent = 'Wallet locked after inactivity.';
+  byId('unlock-error').hidden = false;
+});
 function closeSettingsDrawer() {
   if (settingsDrawer.contains(document.activeElement)) byId('settings-open').focus({ preventScroll: true });
   settingsDrawer.classList.remove('is-open');
@@ -899,10 +907,43 @@ byId('settings-open').addEventListener('click', () => { settingsDrawer.inert = f
 byId('drawer-close').addEventListener('click', closeSettingsDrawer);
 byId('settings-drawer-backdrop').addEventListener('click', closeSettingsDrawer);
 byId('open-fullscreen').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') }));
-byId('switch-side-panel').addEventListener('click', async () => { if (!chrome.sidePanel?.open) return; const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); if (tab?.windowId) await chrome.sidePanel.open({ windowId: tab.windowId }); });
-byId('open-settings-page').addEventListener('click', () => chrome.runtime.openOptionsPage());
+byId('switch-side-panel').addEventListener('click', async () => {
+  if (!chrome.sidePanel?.open) {
+    showBalanceStatus('Side panel is unavailable in this version of Chrome.');
+    return;
+  }
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.windowId) throw new Error('Could not find the active browser window.');
+    await chrome.sidePanel.open({ windowId: tab.windowId });
+  } catch (error) {
+    console.error('Could not open the PQ Wallet side panel.', error);
+    showBalanceStatus('Could not open the side panel. Try again from a regular browser tab.');
+  }
+});
+byId('open-settings-page').addEventListener('click', () => showDrawerPage('settings'));
+byId('open-addresses-page').addEventListener('click', () => {
+  showDrawerPage('addresses');
+  loadLocks().then(renderDrawerAddresses).catch((error) => {
+    const list = byId('drawer-address-list');
+    list.replaceChildren();
+    const message = document.createElement('p');
+    message.className = 'drawer-description drawer-status error';
+    message.textContent = error instanceof Error ? error.message : 'Could not load addresses.';
+    list.append(message);
+  });
+});
+byId('open-backup-page').addEventListener('click', () => showDrawerPage('backup'));
 byId('lock-wallet-menu').addEventListener('click', async () => { await sendMessage({ type: 'pqsb:lock-wallet' }); closeSettingsDrawer(); showSecurity('unlock'); });
-byId('create-settings').addEventListener('click', () => chrome.runtime.openOptionsPage());
+byId('create-settings').addEventListener('click', () => {
+  byId('create-dialog').close();
+  settingsDrawer.inert = false;
+  settingsDrawer.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => {
+    settingsDrawer.classList.add('is-open');
+    showDrawerPage('settings');
+  });
+});
 byId('create').addEventListener('click', () => createVault().catch(() => {}));
 byId('copy-receive').addEventListener('click', async () => {
   try {
@@ -1366,6 +1407,262 @@ byId('forgot-password-erase').addEventListener('click', async (event) => {
 byId('forgot-password-dialog').addEventListener('click', (event) => {
   if (event.target === byId('forgot-password-dialog')) byId('forgot-password-dialog').close();
 });
+
+const BACKUP_FORMAT = 'pq-wallet-encrypted-backup';
+const BACKUP_PAYLOAD_FORMAT = 'pq-wallet-backup-payload';
+const BACKUP_VERSION = 1;
+const BACKUP_ITERATIONS = 600_000;
+let drawerAddressFilter = 'all';
+let drawerBackupBlob = null;
+
+function showDrawerPage(page) {
+  const views = { home: 'settings-menu-home', addresses: 'drawer-addresses', backup: 'drawer-backup', settings: 'drawer-settings' };
+  for (const [name, id] of Object.entries(views)) byId(id).hidden = name !== page;
+  byId('drawer-close').hidden = page !== 'home';
+  if (page === 'settings') { loadDrawerLevel(); loadDrawerAutoLock(); }
+}
+
+function showDrawerStatus(id, message) {
+  const target = byId(id);
+  target.textContent = message;
+  target.className = 'drawer-status error';
+}
+
+function drawerAddressState(lock) {
+  if (lock.spentBy || lock.lock?.spent_by) return 'spent';
+  return Number(lock.balance?.confirmed || 0) + Number(lock.balance?.unconfirmed || 0) > 0 ? 'funded' : 'fresh';
+}
+
+function renderDrawerAddresses() {
+  const list = byId('drawer-address-list');
+  const rows = allLocks.filter((lock) => drawerAddressFilter === 'all' || drawerAddressState(lock) === drawerAddressFilter);
+  list.replaceChildren();
+  if (!rows.length) {
+    const empty = document.createElement('p');
+    empty.className = 'drawer-description';
+    empty.textContent = drawerAddressFilter === 'all' ? 'No vault addresses yet.' : `No ${drawerAddressFilter} addresses.`;
+    list.append(empty);
+    return;
+  }
+  for (const lock of rows) {
+    const state = drawerAddressState(lock);
+    const card = document.createElement('article');
+    card.className = `drawer-address-card ${state}`;
+    const top = document.createElement('div');
+    top.className = 'drawer-address-top';
+    const badge = document.createElement('span');
+    badge.className = 'drawer-address-state';
+    badge.textContent = state.toUpperCase();
+    top.append(badge);
+    if (state !== 'spent') {
+      const copy = document.createElement('button');
+      copy.className = 'drawer-address-copy';
+      copy.type = 'button';
+      copy.setAttribute('aria-label', 'Copy address');
+      copy.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+      copy.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(lock.address); copy.setAttribute('aria-label', 'Address copied'); }
+        catch { showBalanceStatus('Could not copy the address.'); }
+      });
+      top.append(copy);
+    } else {
+      const warning = document.createElement('span');
+      warning.className = 'drawer-address-balance';
+      warning.textContent = 'Do not reuse';
+      top.append(warning);
+    }
+    const address = document.createElement('div');
+    address.className = 'drawer-address-value';
+    address.textContent = lock.address || '';
+    const balance = document.createElement('div');
+    balance.className = 'drawer-address-balance';
+    balance.textContent = state === 'spent'
+      ? 'Spent · never receive here again'
+      : `${Number(lock.balance?.confirmed || 0).toLocaleString()} sats confirmed${Number(lock.balance?.unconfirmed || 0) ? ` · ${Number(lock.balance.unconfirmed).toLocaleString()} sats unconfirmed` : ''}`;
+    card.append(top, address, balance);
+    list.append(card);
+  }
+}
+
+function encodeBackupBytes(bytes) {
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  return btoa(binary);
+}
+
+async function deriveBackupKey(passphrase, salt, usages, iterations = BACKUP_ITERATIONS) {
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, usages);
+}
+
+async function createDrawerBackup() {
+  const passphrase = byId('drawer-backup-passphrase').value;
+  const confirmation = byId('drawer-backup-confirm').value;
+  const status = byId('drawer-backup-create-status');
+  if (passphrase.length < 12) return showDrawerStatus(status.id, 'Use a passphrase with at least 12 characters.');
+  if (passphrase !== confirmation) return showDrawerStatus(status.id, 'Passphrases don’t match.');
+  const [vaultResult, stored] = await Promise.all([
+    sendMessage({ type: 'pqsb:get-locks' }),
+    chrome.storage.local.get([LEVEL_KEY, NETWORK_KEY, HISTORY_KEY, SNAPSHOT_KEY]),
+  ]);
+  if (!vaultResult?.ok) throw new Error(vaultResult?.error || 'Unlock the wallet before creating a backup.');
+  const payload = {
+    format: BACKUP_PAYLOAD_FORMAT, version: BACKUP_VERSION, createdAt: new Date().toISOString(),
+    locks: vaultResult.locks && typeof vaultResult.locks === 'object' ? vaultResult.locks : {},
+    settings: { defaultLevel: SUPPORTED_LEVELS.includes(Number(stored[LEVEL_KEY])) ? Number(stored[LEVEL_KEY]) : 72, networkId: networkNames[stored[NETWORK_KEY]] ? stored[NETWORK_KEY] : 'testnet4' },
+    history: stored[HISTORY_KEY] && typeof stored[HISTORY_KEY] === 'object' ? stored[HISTORY_KEY] : {},
+    snapshots: stored[SNAPSHOT_KEY] && typeof stored[SNAPSHOT_KEY] === 'object' ? stored[SNAPSHOT_KEY] : {},
+  };
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveBackupKey(passphrase, salt, ['encrypt']);
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+  const backup = {
+    format: BACKUP_FORMAT, version: BACKUP_VERSION,
+    kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: BACKUP_ITERATIONS, salt: encodeBackupBytes(salt) },
+    cipher: { name: 'AES-GCM', iv: encodeBackupBytes(iv) }, ciphertext: encodeBackupBytes(new Uint8Array(ciphertext)),
+  };
+  drawerBackupBlob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  byId('drawer-backup-passphrase').value = '';
+  byId('drawer-backup-confirm').value = '';
+  status.textContent = '';
+  status.className = 'drawer-status';
+  byId('drawer-backup-form').hidden = true;
+  byId('drawer-backup-done').hidden = false;
+}
+
+function saveDrawerBackup() {
+  if (!drawerBackupBlob) return;
+  const url = URL.createObjectURL(drawerBackupBlob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `pq-wallet-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function loadDrawerLevel() {
+  const stored = await chrome.storage.local.get(LEVEL_KEY);
+  const selected = Number(stored[LEVEL_KEY]);
+  const level = SUPPORTED_LEVELS.includes(selected) ? selected : 72;
+  document.querySelectorAll('.drawer-level').forEach((button) => {
+    button.classList.toggle('active', Number(button.dataset.level) === level);
+    button.dataset.saved = String(level);
+  });
+  byId('drawer-save-level').hidden = true;
+  byId('drawer-level-status').textContent = '';
+}
+
+async function loadDrawerAutoLock() {
+  const result = await sendMessage({ type: 'pqsb:get-auto-lock-settings' });
+  if (!result?.ok) return;
+  const enabled = result.enabled !== false;
+  const minutes = [1, 5, 15, 30].includes(Number(result.minutes)) ? Number(result.minutes) : 5;
+  const toggle = byId('drawer-auto-lock-toggle');
+  toggle.setAttribute('aria-checked', String(enabled));
+  toggle.classList.toggle('enabled', enabled);
+  byId('drawer-auto-lock-options').classList.toggle('disabled', !enabled);
+  document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.classList.toggle('active', Number(button.dataset.autoLockMin) === minutes));
+}
+
+async function saveDrawerAutoLock(enabled, minutes) {
+  const result = await sendMessage({ type: 'pqsb:set-auto-lock-settings', enabled, minutes });
+  if (!result?.ok) throw new Error(result?.error || 'Could not save auto-lock settings.');
+  await loadDrawerAutoLock();
+}
+
+document.querySelectorAll('.drawer-back').forEach((button) => button.addEventListener('click', () => showDrawerPage('home')));
+document.querySelectorAll('[data-address-filter]').forEach((button) => button.addEventListener('click', () => {
+  drawerAddressFilter = button.dataset.addressFilter;
+  document.querySelectorAll('[data-address-filter]').forEach((item) => item.classList.toggle('active', item === button));
+  renderDrawerAddresses();
+}));
+byId('drawer-new-address').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try { await createVault({ reveal: false }); await loadLocks(); renderDrawerAddresses(); }
+  catch (error) { showBalanceStatus(error instanceof Error ? error.message : 'Could not create an address.'); }
+  finally { button.disabled = false; }
+});
+byId('drawer-create-backup').addEventListener('click', async (event) => {
+  event.currentTarget.disabled = true;
+  const status = byId('drawer-backup-create-status');
+  status.textContent = 'Encrypting vault keys…';
+  try { await createDrawerBackup(); }
+  catch (error) { showDrawerStatus(status.id, error instanceof Error ? error.message : 'Could not create backup.'); }
+  finally { event.currentTarget.disabled = false; }
+});
+byId('drawer-save-backup').addEventListener('click', saveDrawerBackup);
+byId('drawer-backup-again').addEventListener('click', () => { drawerBackupBlob = null; byId('drawer-backup-done').hidden = true; byId('drawer-backup-form').hidden = false; });
+byId('drawer-open-restore').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html?restore=1') }));
+byId('drawer-change-password').addEventListener('click', () => {
+  byId('drawer-password-sheet').hidden = false;
+  byId('drawer-current-password').focus();
+});
+byId('drawer-auto-lock-toggle').addEventListener('click', async () => {
+  const enabled = byId('drawer-auto-lock-toggle').getAttribute('aria-checked') !== 'true';
+  try { await saveDrawerAutoLock(enabled, Number(document.querySelector('[data-auto-lock-min].active')?.dataset.autoLockMin) || 5); }
+  catch (error) { byId('drawer-level-status').textContent = error instanceof Error ? error.message : 'Could not save auto-lock settings.'; byId('drawer-level-status').className = 'drawer-status error'; }
+});
+document.querySelectorAll('[data-auto-lock-min]').forEach((button) => button.addEventListener('click', async () => {
+  if (byId('drawer-auto-lock-toggle').getAttribute('aria-checked') !== 'true') return;
+  try { await saveDrawerAutoLock(true, Number(button.dataset.autoLockMin)); }
+  catch (error) { byId('drawer-level-status').textContent = error instanceof Error ? error.message : 'Could not save auto-lock settings.'; byId('drawer-level-status').className = 'drawer-status error'; }
+}));
+function closeDrawerPasswordSheet() {
+  byId('drawer-password-sheet').hidden = true;
+  for (const id of ['drawer-current-password','drawer-new-password','drawer-confirm-password']) byId(id).value = '';
+  byId('drawer-password-status').textContent = '';
+}
+byId('drawer-password-backdrop').addEventListener('click', closeDrawerPasswordSheet);
+byId('drawer-save-password').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  const status = byId('drawer-password-status');
+  const currentPassphrase = byId('drawer-current-password').value;
+  const newPassphrase = byId('drawer-new-password').value;
+  if (!currentPassphrase) return showDrawerStatus(status.id, 'Enter your current password.');
+  if (newPassphrase !== byId('drawer-confirm-password').value) return showDrawerStatus(status.id, 'New passwords don’t match.');
+  button.disabled = true;
+  status.textContent = 'Updating password…';
+  status.className = 'drawer-status';
+  try {
+    const result = await sendMessage({ type: 'pqsb:change-wallet-password', currentPassphrase, newPassphrase });
+    if (!result?.ok || !result.changed) throw new Error(result?.error || 'Could not change password.');
+    status.textContent = 'Password updated.';
+    status.className = 'drawer-status success';
+    setTimeout(closeDrawerPasswordSheet, 900);
+  } catch (error) { showDrawerStatus(status.id, error instanceof Error ? error.message : 'Could not change password.'); }
+  finally { button.disabled = false; }
+});
+document.querySelectorAll('.drawer-level').forEach((button) => button.addEventListener('click', () => {
+  document.querySelectorAll('.drawer-level').forEach((item) => item.classList.toggle('active', item === button));
+  byId('drawer-save-level').hidden = Number(button.dataset.level) === Number(button.dataset.saved);
+}));
+byId('drawer-save-level').addEventListener('click', async () => {
+  const selected = document.querySelector('.drawer-level.active');
+  const level = Number(selected?.dataset.level);
+  if (!SUPPORTED_LEVELS.includes(level)) return;
+  await chrome.storage.local.set({ [LEVEL_KEY]: level });
+  document.querySelectorAll('.drawer-level').forEach((button) => { button.dataset.saved = String(level); });
+  byId('drawer-save-level').hidden = true;
+  byId('drawer-level-status').textContent = `Default saved: level ${level}`;
+  byId('drawer-level-status').className = 'drawer-status success';
+  defaultLevel = level;
+});
+document.querySelectorAll('.drawer-backup-form input').forEach((input) => input.addEventListener('input', () => {
+  byId('drawer-create-backup').disabled = byId('drawer-backup-passphrase').value.length < 12 || byId('drawer-backup-passphrase').value !== byId('drawer-backup-confirm').value;
+}));
+
+let lastSessionTouch = 0;
+for (const eventName of ['pointerdown', 'keydown', 'touchstart']) document.addEventListener(eventName, () => {
+  const now = Date.now();
+  if (now - lastSessionTouch < 10_000) return;
+  lastSessionTouch = now;
+  sendMessage({ type: 'pqsb:touch-wallet-session' }).catch(() => {});
+}, { passive: true });
 byId('open-wallet-after-setup').addEventListener('click', () => initializeWalletContent().catch((error) => {
   showSecurity('success');
   byId('success-error').textContent = error instanceof Error ? error.message : 'Wallet is protected, but could not be opened.';

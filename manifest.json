@@ -27,7 +27,10 @@
     "service_worker": "src/worker.js",
     "type": "module"
   },
-  "permissions": ["storage", "tabs", "sidePanel"],
+  "side_panel": {
+    "default_path": "popup.html"
+  },
+  "permissions": ["storage", "tabs", "sidePanel", "alarms"],
   "optional_permissions": ["clipboardRead"],
   "host_permissions": ["https://mempool.space/*", "https://blockstream.info/*"],
   "content_security_policy": {

@@ -67,14 +67,88 @@
       <button id="settings-drawer-backdrop" class="settings-drawer-backdrop" type="button" aria-label="Close menu"></button>
       <nav class="settings-drawer-panel">
         <button id="drawer-close" class="settings-drawer-close" type="button" aria-label="Back to wallet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
-        <h2 class="settings-menu-heading">Manage</h2>
-        <button id="open-fullscreen" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/></svg><span>Open full screen</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
-        <button id="switch-side-panel" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg><span>Switch to side panel</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
-        <h2 class="settings-menu-heading secondary">Help and settings</h2>
-        <button id="open-settings-page" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2Z"/></svg><span>Settings</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
-        <a class="settings-menu-item" href="https://github.com/Nick-1979/PQSB" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13H9l-5 4V4Z"/><path d="M12 8v4m0 3h.01"/></svg><span>Support</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
-        <button id="lock-wallet-menu" class="settings-menu-item danger" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="1"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Lock</span></button>
+        <div id="settings-menu-home" class="drawer-screen">
+        <div class="settings-menu-group">
+          <div class="settings-menu-heading">View</div>
+          <button id="open-fullscreen" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg><span>Open full screen</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+          <button id="switch-side-panel" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg><span>Switch to side panel</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
+        <div class="settings-menu-divider"></div>
+        <div class="settings-menu-group">
+          <div class="settings-menu-heading">Manage</div>
+          <button id="open-addresses-page" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Addresses</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+          <button id="open-backup-page" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9m-9 4h4"/></svg><span>Backup &amp; restore</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
+        <div class="settings-menu-divider"></div>
+        <div class="settings-menu-group">
+          <div class="settings-menu-heading">Help and settings</div>
+          <button id="open-settings-page" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+          <a class="settings-menu-item" href="https://github.com/Nick-1979/PQ-Wallet/issues" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-4 4V5Z"/><path d="M12 8.5v3m0 2h.01"/></svg><span>Support</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+        </div>
+        <div class="settings-menu-spacer"></div>
+        <button id="lock-wallet-menu" class="settings-menu-item danger" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Lock</span></button>
+        </div>
+        <section id="drawer-addresses" class="drawer-screen" hidden>
+          <header class="drawer-subpage-header"><button class="drawer-back" type="button" aria-label="Back to menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><strong>Addresses</strong></header>
+          <p class="drawer-description">Each address works once. Fresh ones can receive, funded ones can be spent once, spent ones should never receive again.</p>
+          <div class="drawer-filter-row" role="group" aria-label="Filter addresses">
+            <button type="button" class="drawer-filter active" data-address-filter="all">All</button><button type="button" class="drawer-filter" data-address-filter="fresh">Fresh</button><button type="button" class="drawer-filter" data-address-filter="funded">Funded</button><button type="button" class="drawer-filter" data-address-filter="spent">Spent</button>
+          </div>
+          <div id="drawer-address-list" class="drawer-scroll-list"></div>
+          <button id="drawer-new-address" class="drawer-primary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New address</button>
+        </section>
+        <section id="drawer-backup" class="drawer-screen" hidden>
+          <header class="drawer-subpage-header"><button class="drawer-back" type="button" aria-label="Back to menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><strong>Backup &amp; restore</strong></header>
+          <div class="drawer-scroll-list drawer-backup-scroll">
+            <section class="drawer-card">
+              <div><strong>Create encrypted backup</strong><p>Saves your vault keys and settings in one file. PQ Wallet doesn’t store the passphrase.</p></div>
+              <div id="drawer-backup-form" class="drawer-backup-form">
+                <input id="drawer-backup-passphrase" type="password" autocomplete="new-password" placeholder="Passphrase (12+ characters)" aria-label="Backup passphrase">
+                <input id="drawer-backup-confirm" type="password" autocomplete="new-password" placeholder="Confirm passphrase" aria-label="Confirm backup passphrase">
+                <p id="drawer-backup-create-status" class="drawer-status" role="status" aria-live="polite"></p>
+                <button id="drawer-create-backup" class="drawer-primary" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Create backup</button>
+              </div>
+              <div id="drawer-backup-done" class="drawer-backup-done" hidden><strong>Backup created</strong><span class="mono">pq-wallet-backup.json</span><button id="drawer-save-backup" class="drawer-primary" type="button">Save file</button><button id="drawer-backup-again" class="drawer-text-button" type="button">Make another</button></div>
+            </section>
+            <button id="drawer-open-restore" class="drawer-import-card" type="button">
+              <span class="drawer-import-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></span>
+              <span class="drawer-import-copy"><strong>Import a backup</strong><small>Opens in a full tab to restore a file or phrase</small></span>
+              <svg class="drawer-import-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+            </button>
+            <p class="drawer-description">Keep the file and passphrase in different places. If you lose the passphrase, the backup can’t be decrypted.</p>
+          </div>
+        </section>
+        <section id="drawer-settings" class="drawer-screen" hidden>
+          <header class="drawer-subpage-header"><button class="drawer-back" type="button" aria-label="Back to menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><strong>Settings</strong></header>
+          <div class="drawer-scroll-list drawer-settings-scroll">
+            <div class="drawer-section-label">Security</div>
+            <section class="drawer-card drawer-security-card">
+              <button id="drawer-change-password" class="drawer-row" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3"/></svg><span>Change password</span><b>›</b></button>
+              <div class="drawer-card-divider"></div>
+              <div class="drawer-row drawer-auto-lock-row"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 3h6"/></svg><span>Auto-lock</span><button id="drawer-auto-lock-toggle" class="drawer-switch" type="button" role="switch" aria-checked="true" aria-label="Auto-lock"></button></div>
+              <div id="drawer-auto-lock-options" class="drawer-auto-lock-options"><span>Lock after</span><div class="drawer-auto-lock-times" role="group" aria-label="Auto-lock timeout"><button type="button" data-auto-lock-min="1">1 min</button><button type="button" data-auto-lock-min="5" class="active">5 min</button><button type="button" data-auto-lock-min="15">15 min</button><button type="button" data-auto-lock-min="30">30 min</button></div></div>
+            </section>
+            <div class="drawer-section-label">Advanced</div>
+            <section class="drawer-card">
+              <div><strong>Security level for new vaults</strong><p>Applies to new vaults only. Vaults you already created don’t change.</p></div>
+              <div class="drawer-level-grid"><button type="button" class="drawer-level" data-level="64">64</button><button type="button" class="drawer-level" data-level="72">72 · default</button><button type="button" class="drawer-level" data-level="80">80</button><button type="button" class="drawer-level" data-level="87">87</button><button type="button" class="drawer-level" data-level="88">88</button><button type="button" class="drawer-level" data-level="95">95</button></div>
+              <button id="drawer-save-level" class="drawer-primary" type="button" hidden>Save default</button>
+              <p id="drawer-level-status" class="drawer-status" role="status" aria-live="polite"></p>
+            </section>
+          </div>
+        </section>
       </nav>
+      <div id="drawer-password-sheet" class="drawer-password-sheet" hidden>
+        <button id="drawer-password-backdrop" class="drawer-password-backdrop" type="button" aria-label="Close password change"></button>
+        <section class="drawer-password-card" role="dialog" aria-modal="true" aria-labelledby="drawer-password-title">
+          <span class="drawer-sheet-handle"></span><h2 id="drawer-password-title">Change password</h2>
+          <input id="drawer-current-password" type="password" autocomplete="current-password" placeholder="Current password" aria-label="Current password">
+          <input id="drawer-new-password" type="password" autocomplete="new-password" placeholder="New password (8+ characters)" aria-label="New password">
+          <input id="drawer-confirm-password" type="password" autocomplete="new-password" placeholder="Confirm new password" aria-label="Confirm new password">
+          <p id="drawer-password-status" class="drawer-status" role="status" aria-live="polite"></p>
+          <button id="drawer-save-password" class="drawer-primary" type="button">Update password</button>
+        </section>
+      </div>
     </section>
 
     <main id="home">

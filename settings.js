@@ -294,6 +294,12 @@ document.querySelectorAll('[data-filter]').forEach((button) => button.addEventLi
   renderVaults();
 }));
 
+const target = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+if (target) {
+  if (target instanceof HTMLDetailsElement) target.open = true;
+  requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));
+}
+
 initialize().catch((error) => {
   levelStatus.textContent = error instanceof Error ? error.message : 'Could not load settings.';
   levelStatus.className = 'error';

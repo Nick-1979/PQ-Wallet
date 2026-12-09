@@ -31,7 +31,7 @@
         <button id="save-settings" type="button">Save default</button>
         <p id="save-status" role="status" aria-live="polite"></p>
       </section>
-      <section class="settings-card backup-card" aria-labelledby="backup-title">
+      <section id="backup-restore" class="settings-card backup-card" aria-labelledby="backup-title">
         <p class="eyebrow">BACKUP</p>
         <h2 id="backup-title">Protect your vault keys</h2>
         <p class="description">Create an encrypted backup file with your vault signing keys and wallet settings. Choose a strong passphrase; it is not saved by PQ Wallet.</p>
@@ -54,7 +54,7 @@
         <p class="backup-note">Import merges vaults and skips addresses already in this profile. Keep the backup file and passphrase separate. Losing the passphrase means the backup cannot be decrypted. Vault signing keys in this Chrome profile are encrypted with your wallet password.</p>
         <p id="backup-status" role="status" aria-live="polite"></p>
       </section>
-      <details class="advanced-section">
+      <details id="vault-addresses" class="advanced-section">
         <summary>Advanced: one-time vault addresses</summary>
         <p class="advanced-note">Each PQSB vault is single-use. Fresh addresses can receive; funded addresses can be spent once; spent addresses should never receive again.</p>
         <div class="filter-row" role="group" aria-label="Filter vault addresses">

@@ -26,6 +26,7 @@ let restoringBackup = false;
 let restoreLocks = [];
 let importFlow = false;
 let backupUnlocked = false;
+let restoreIntoExistingWallet = false;
 let restoreProgressMessages = [];
 let recoveryScanState = { foundIndexes: [], gap: 0, index: 0 };
 let restoreProgressStageShownAt = 0;
@@ -666,7 +667,7 @@ byId('restore-json-password-continue').addEventListener('click', async () => {
   if (backupUnlocked) {
     restoringBackup = true;
     restoringWallet = true;
-    walletCreated = false;
+    walletCreated = restoreIntoExistingWallet;
     showStep(1);
     updatePasswordForm();
     return;
@@ -797,6 +798,13 @@ async function initialize() {
   byId('create-new-wallet').disabled = true;
   const state = await sendMessage({ type: 'pqsb:wallet-state' });
   if (!state?.ok) throw new Error(state?.error || 'Could not check the wallet profile.');
+  if (new URLSearchParams(location.search).get('restore') === '1') {
+    importFlow = true;
+    restoreIntoExistingWallet = state.initialized === true;
+    walletCreated = restoreIntoExistingWallet;
+    showRestoreScreen('restore-choice-screen');
+    return;
+  }
   if (state.initialized && !state.unlocked) {
     openWalletTab();
     return;
@@ -813,11 +821,6 @@ async function initialize() {
   }
   if (state.initialized || state.hasLegacyVaults) {
     openWalletTab();
-    return;
-  }
-  if (new URLSearchParams(location.search).get('restore') === '1') {
-    importFlow = true;
-    showRestoreScreen('restore-choice-screen');
     return;
   }
   mnemonic = generateMnemonic(wordlist, 256);

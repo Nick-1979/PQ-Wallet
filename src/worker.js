@@ -9,6 +9,8 @@ const recoveryProviderBackoffMs = new Map();
 const LOCKS_KEY = 'pq-wallet-pqsb-locks-v1';
 const WALLET_KEY = 'pq-wallet-encrypted-wallet-v1';
 const SESSION_KEY = 'pq-wallet-unlock-session-v1';
+const AUTO_LOCK_KEY = 'pq-wallet-auto-lock-v1';
+const AUTO_LOCK_ALARM = 'pq-wallet-auto-lock';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
 const SNAPSHOT_KEY = 'pq-wallet-network-snapshots-v1';
 const PBKDF2_ITERATIONS = 600_000;
@@ -39,6 +41,45 @@ const RECOVERY_PROVIDER_BACKOFF_MAX_MS = 5 * 60_000;
 const RECOVERY_AUTO_BACKOFF_ROUNDS = 2;
 let cachedPassphrase = null;
 let cachedKey = null;
+
+async function configureAutoLock(enabled, minutes) {
+  const normalizedMinutes = [1, 5, 15, 30].includes(Number(minutes)) ? Number(minutes) : 5;
+  const settings = { enabled: enabled !== false, minutes: normalizedMinutes };
+  await chrome.storage.local.set({ [AUTO_LOCK_KEY]: settings });
+  if (!settings.enabled) {
+    if (chrome.alarms?.clear) await chrome.alarms.clear(AUTO_LOCK_ALARM);
+    return settings;
+  }
+  const session = await chrome.storage.session.get(SESSION_KEY);
+  if (chrome.alarms?.create && typeof session[SESSION_KEY] === 'string' && session[SESSION_KEY]) {
+    await chrome.alarms.create(AUTO_LOCK_ALARM, { delayInMinutes: normalizedMinutes });
+  }
+  return settings;
+}
+
+async function touchWalletSession() {
+  const stored = await chrome.storage.local.get(AUTO_LOCK_KEY);
+  const settings = stored[AUTO_LOCK_KEY] || { enabled: true, minutes: 5 };
+  if (settings.enabled === false) return { touched: false };
+  const session = await chrome.storage.session.get(SESSION_KEY);
+  if (chrome.alarms?.create && typeof session[SESSION_KEY] === 'string' && session[SESSION_KEY]) {
+    await chrome.alarms.create(AUTO_LOCK_ALARM, { delayInMinutes: [1, 5, 15, 30].includes(Number(settings.minutes)) ? Number(settings.minutes) : 5 });
+  }
+  return { touched: Boolean(session[SESSION_KEY]) };
+}
+
+async function lockWalletSession(announce = false) {
+  cachedPassphrase = null;
+  cachedKey = null;
+  await chrome.storage.session.remove(SESSION_KEY);
+  if (chrome.alarms?.clear) await chrome.alarms.clear(AUTO_LOCK_ALARM);
+  if (announce) chrome.runtime.sendMessage({ type: 'pqsb:wallet-auto-locked' }).catch(() => {});
+  return { locked: true };
+}
+
+chrome.alarms?.onAlarm?.addListener((alarm) => {
+  if (alarm.name === AUTO_LOCK_ALARM) lockWalletSession(true).catch(() => {});
+});
 
 if (chrome.storage.session?.setAccessLevel) chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
 
@@ -171,6 +212,7 @@ async function createWalletPassword(message) {
   await chrome.storage.session.set({ [SESSION_KEY]: passphrase });
   cachedPassphrase = passphrase;
   cachedKey = key;
+  await touchWalletSession();
   return { migratedVaults: Object.keys(locks).length, hasKeyring: true };
 }
 
@@ -196,7 +238,36 @@ async function unlockWallet(message) {
   await chrome.storage.session.set({ [SESSION_KEY]: passphrase });
   cachedPassphrase = passphrase;
   cachedKey = key;
+  await touchWalletSession();
   return { unlocked: true };
+}
+
+async function changeWalletPassword(message) {
+  const currentPassphrase = typeof message.currentPassphrase === 'string' ? message.currentPassphrase : '';
+  const newPassphrase = typeof message.newPassphrase === 'string' ? message.newPassphrase : '';
+  if (newPassphrase.length < 8 || !/[a-z]/.test(newPassphrase) || !/[A-Z]/.test(newPassphrase)
+    || !(/[0-9]/.test(newPassphrase) || /[^A-Za-z0-9]/.test(newPassphrase))) {
+    throw new Error('Use 8+ characters with upper and lower case letters and a number or symbol.');
+  }
+  const task = lockWriteQueue.then(async () => {
+    const stored = await chrome.storage.local.get(WALLET_KEY);
+    if (!stored[WALLET_KEY]) throw new Error('This wallet has not been set up yet.');
+    const { wallet } = await decryptWallet(stored[WALLET_KEY], currentPassphrase);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveWalletKey(newPassphrase, salt, ['encrypt', 'decrypt']);
+    const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(wallet)));
+    await chrome.storage.local.set({ [WALLET_KEY]: {
+      ...stored[WALLET_KEY], salt: toBase64(salt), iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)),
+    } });
+    await chrome.storage.session.set({ [SESSION_KEY]: newPassphrase });
+    cachedPassphrase = newPassphrase;
+    cachedKey = key;
+    await touchWalletSession();
+    return { changed: true };
+  });
+  lockWriteQueue = task.catch(() => {});
+  return task;
 }
 
 async function walletState() {
@@ -565,8 +636,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         ? attachRecoveryPhrase(message)
       : message?.type === 'pqsb:unlock-wallet'
         ? unlockWallet(message)
+      : message?.type === 'pqsb:change-wallet-password'
+        ? changeWalletPassword(message)
+      : message?.type === 'pqsb:get-auto-lock-settings'
+        ? chrome.storage.local.get(AUTO_LOCK_KEY).then((stored) => ({ enabled: stored[AUTO_LOCK_KEY]?.enabled !== false, minutes: [1, 5, 15, 30].includes(Number(stored[AUTO_LOCK_KEY]?.minutes)) ? Number(stored[AUTO_LOCK_KEY].minutes) : 5 }))
+      : message?.type === 'pqsb:set-auto-lock-settings'
+        ? configureAutoLock(message.enabled, message.minutes)
+      : message?.type === 'pqsb:touch-wallet-session'
+        ? touchWalletSession()
         : message?.type === 'pqsb:lock-wallet'
-          ? (async () => { cachedPassphrase = null; cachedKey = null; await chrome.storage.session.remove(SESSION_KEY); return { locked: true }; })()
+          ? lockWalletSession()
       : message?.type === 'pqsb:erase-wallet'
         ? eraseWallet()
       : message?.type === 'pqsb:get-locks'
