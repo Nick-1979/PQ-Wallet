@@ -6117,8 +6117,7 @@ var DERIVATION_VERSION = 1;
 var PURPOSE = 10016;
 var NETWORK_PATHS = Object.freeze({
   mainnet: { coinType: 0, networkIndex: 0 },
-  testnet4: { coinType: 1, networkIndex: 4 },
-  signet: { coinType: 1, networkIndex: 5 }
+  testnet4: { coinType: 1, networkIndex: 4 }
 });
 function normalizeRecoveryPhrase(value) {
   if (typeof value !== "string") throw new Error("Enter a valid recovery phrase.");

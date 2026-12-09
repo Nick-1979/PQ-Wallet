@@ -16,7 +16,6 @@ m/10016'/coinType'/networkIndex'/level'/index'
 | --- | ---: | ---: |
 | Bitcoin mainnet | 0 | 0 |
 | Testnet 4 | 1 | 4 |
-| Signet | 1 | 5 |
 
 `10016'` is PQ Wallet's application-specific purpose. The level is the selected PQSB security level. The encrypted wallet stores a monotonically increasing index; each lock record stores its path, derivation version, network, and level. The index is reserved inside the same serialized wallet update as lock creation so concurrent creates cannot reuse it. Unsuccessful lock creation does not commit the index.
 
@@ -26,7 +25,7 @@ This is a PQ Wallet derivation convention, not a standardized Bitcoin address pa
 
 Wallets created before the keyring format keep their existing lock records. When unlocked, the extension asks to attach a recovery phrase for future locks. Those older random locks are not derivable from the newly attached phrase; keep the encrypted PQ Wallet backup for them. The encrypted backup continues to include the full lock files needed to spend those vaults.
 
-Phrase entry and full address rescan on a fresh profile are not part of this keyring foundation yet. Until that restore flow is implemented, use the encrypted backup to restore vault records; the phrase is used by this profile to derive new vaults and will be needed by the future phrase-restore flow.
+The recovery phrase can restore the keyring on a fresh profile. The extension scans derived addresses on Mainnet and Testnet 4 for existing vaults. Encrypted backups can also restore saved vault records.
 
 ## Signing boundary
 

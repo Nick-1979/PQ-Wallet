@@ -8,19 +8,16 @@ const SUPPORTED_LEVELS = [64, 72, 80, 87, 88, 95];
 const explorerBases = {
   mainnet: 'https://mempool.space/address/',
   testnet4: 'https://mempool.space/testnet4/address/',
-  signet: 'https://mempool.space/signet/address/',
 };
 const explorerTxBases = {
   mainnet: 'https://mempool.space/tx/',
   testnet4: 'https://mempool.space/testnet4/tx/',
-  signet: 'https://mempool.space/signet/tx/',
 };
 const apiBases = {
   mainnet: 'https://mempool.space/api',
   testnet4: 'https://mempool.space/testnet4/api',
-  signet: 'https://mempool.space/signet/api',
 };
-const networkNames = { mainnet: 'Bitcoin Mainnet', testnet4: 'Testnet 4', signet: 'Signet' };
+const networkNames = { mainnet: 'Bitcoin Mainnet', testnet4: 'Testnet 4' };
 const byId = (id) => document.getElementById(id);
 const sats = (value) => `${Number(value || 0).toLocaleString()} sats`;
 let activeNetworkId = 'testnet4';
@@ -770,7 +767,7 @@ byId('destination').addEventListener('input', () => {
     validation.hidden = true;
     return;
   }
-  const network = activeNetworkId === 'mainnet' ? /^(bc1|[13])/i : activeNetworkId === 'signet' ? /^(tb1|[mn2])/i : /^(tb1|[mn2])/i;
+  const network = activeNetworkId === 'mainnet' ? /^(bc1|[13])/i : /^(tb1|[mn2])/i;
   const valid = network.test(value) && value.length >= 26 && value.length <= 90;
   let icon = byId('destination-validation-icon');
   if (!icon) {

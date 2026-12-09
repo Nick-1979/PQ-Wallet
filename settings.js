@@ -7,7 +7,7 @@ const PAYLOAD_FORMAT = 'pq-wallet-backup-payload';
 const BACKUP_VERSION = 1;
 const PBKDF2_ITERATIONS = 600_000;
 const SUPPORTED_LEVELS = [64, 72, 80, 87, 88, 95];
-const SUPPORTED_NETWORKS = ['mainnet', 'testnet4', 'signet'];
+const SUPPORTED_NETWORKS = ['mainnet', 'testnet4'];
 const BACKUP_NETWORKS = [...SUPPORTED_NETWORKS, 'testnet'];
 const select = document.getElementById('default-level');
 const levelStatus = document.getElementById('save-status');
@@ -66,13 +66,12 @@ function renderVaults() {
       const network = document.createElement('p');
       network.className = 'vault-network';
       const networkLabel = lock.networkId === 'testnet' ? 'Testnet 3 · deprecated' : ({
-        mainnet: 'Mainnet', testnet4: 'Testnet 4', signet: 'Signet',
+        mainnet: 'Mainnet', testnet4: 'Testnet 4',
       })[lock.networkId] || 'Unknown network';
       network.textContent = `${networkLabel} · ${lock.level || '?'} PQSB`;
       const explorerBase = ({
         mainnet: 'https://mempool.space/address/',
         testnet4: 'https://mempool.space/testnet4/address/',
-        signet: 'https://mempool.space/signet/address/',
       })[lock.networkId];
       const address = document.createElement(explorerBase ? 'a' : 'span');
       address.className = 'settings-vault-address';

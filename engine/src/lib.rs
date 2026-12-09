@@ -198,7 +198,7 @@ fn p2wsh_address(hrp: &str, script: &[u8]) -> String {
 }
 
 fn segwit_script_from_address(address: &str, network_id: &str) -> Result<Vec<u8>, String> {
-    if !matches!(network_id, "mainnet" | "testnet4" | "signet") {
+    if !matches!(network_id, "mainnet" | "testnet4") {
         return Err("unsupported Bitcoin network".into());
     }
     let address = address.to_ascii_lowercase();
@@ -1268,8 +1268,7 @@ fn create_lock(bits: u64, network_id: &str, entropy: &[u8]) -> Result<Value, Str
     let python_network = match network_id {
         "mainnet" => "main",
         "testnet4" => "test",
-        "signet" => "signet",
-        _ => return Err("network must be Bitcoin Mainnet, Testnet 4, or Signet".into()),
+        _ => return Err("network must be Bitcoin Mainnet or Testnet 4".into()),
     };
     let mut rng = EntropyStream::new(entropy)?;
     let order = BigUint::parse_bytes(SECP_N_HEX.as_bytes(), 16).expect("secp256k1 order is valid");

@@ -6,7 +6,6 @@ const PURPOSE = 10016;
 const NETWORK_PATHS = Object.freeze({
   mainnet: { coinType: 0, networkIndex: 0 },
   testnet4: { coinType: 1, networkIndex: 4 },
-  signet: { coinType: 1, networkIndex: 5 },
 });
 
 export function normalizeRecoveryPhrase(value) {
