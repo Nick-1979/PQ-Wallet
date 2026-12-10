@@ -1,0 +1,24 @@
+{
+  "branches": ["main"],
+  "tagFormat": "v${version}",
+  "plugins": [
+    "@semantic-release/commit-analyzer",
+    "@semantic-release/release-notes-generator",
+    [
+      "@semantic-release/exec",
+      {
+        "prepareCmd": "npm run build:release -- ${nextRelease.version}"
+      }
+    ],
+    [
+      "@semantic-release/github",
+      {
+        "assets": [
+          "release-artifacts/poqum-wallet-v*-chrome.zip",
+          "release-artifacts/poqum-wallet-v*-firefox.zip",
+          "release-artifacts/poqum-wallet-v*-source.zip"
+        ]
+      }
+    ]
+  ]
+}
