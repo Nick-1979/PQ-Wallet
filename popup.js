@@ -1521,7 +1521,7 @@ function closeSettingsDrawer() {
 byId('settings-open').addEventListener('click', () => { settingsDrawer.inert = false; settingsDrawer.setAttribute('aria-hidden', 'false'); requestAnimationFrame(() => settingsDrawer.classList.add('is-open')); });
 byId('drawer-close').addEventListener('click', closeSettingsDrawer);
 byId('settings-drawer-backdrop').addEventListener('click', closeSettingsDrawer);
-byId('open-fullscreen').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') }));
+byId('open-fullscreen').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('popup.html?fullscreen=1') }));
 byId('switch-side-panel').addEventListener('click', async () => {
   if (!chrome.sidePanel?.open) {
     showBalanceStatus('Side panel is unavailable in this version of Chrome.');
