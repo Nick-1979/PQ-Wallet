@@ -4,3 +4,4 @@ wasm/*.wasm
 
 .DS_Store
 node_modules/
+release-artifacts/
