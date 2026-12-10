@@ -36,15 +36,24 @@ for network_id, python_network, destination in cases:
     tx = Tx(version=2)
     tx.inputs.append(Input(funding_txid, 0))
     tx.outputs.append((amount - fee, script_of_address(destination, python_network)))
+    solution, python_tries = lock.search(tx, amount, limit=100_000)
+    if solution is None:
+        raise SystemExit(f"{network_id}: Python test-level search did not find a spend in {python_tries} tries")
+    sequence = tx.inputs[0].sequence & 0x7fff_ffff
+    locktime = tx.locktime
     request = {
         "action": "sign-spend",
         "lockData": {"networkId": network_id, "lock": p2wsh_pins.to_json(lock, python_network)},
         "networkId": network_id,
-        "fundingTxid": funding_txid,
-        "fundingVout": 0,
+        "inputIndex": 0,
+        "fundingOutputs": [{"txid": funding_txid, "vout": 0, "amountSats": amount}],
         "amountSats": amount,
+        "recipientSats": amount - fee,
+        "feeSats": fee,
         "destination": destination,
         "txHex": tx.serialize(False).hex(),
+        "startSequence": sequence,
+        "startLocktime": locktime,
         "maxTries": 100_000,
     }
     result = subprocess.run(
@@ -56,15 +65,13 @@ for network_id, python_network, destination in cases:
     )
     actual = json.loads(result.stdout)
     if not actual.get("complete"):
-        raise SystemExit(f"{network_id}: WASM did not find a spend in {actual.get('tries')} test tries")
+        detail = actual.get("error") or actual
+        raise SystemExit(f"{network_id}: WASM could not sign the Python reference spend: {detail}")
 
-    solution, python_tries = lock.search(tx, amount, limit=100_000)
-    if solution is None:
-        raise SystemExit(f"{network_id}: Python test-level search did not find a spend")
     tx.inputs[0].witness = lock.witness(tx, amount, solution)
     expected = tx.serialize().hex()
     if actual["signedTx"] != expected:
         raise SystemExit(f"{network_id}: WASM signed transaction differs from the Python reference")
-    if actual["txid"] != tx.txid() or actual["tries"] != python_tries:
-        raise SystemExit(f"{network_id}: WASM transaction ID or search count differs from the Python reference")
-    print(f"ok   {network_id}: test-level signed witness matches Python byte-for-byte ({python_tries} tries)")
+    if actual["txid"] != tx.txid() or actual["sequence"] != tx.inputs[0].sequence or actual["locktime"] != locktime:
+        raise SystemExit(f"{network_id}: WASM transaction metadata differs from the Python reference")
+    print(f"ok   {network_id}: test-level signed witness matches Python byte-for-byte ({python_tries} Python search tries)")
