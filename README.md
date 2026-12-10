@@ -60,6 +60,7 @@ Wallet data is encrypted locally with AES-256-GCM. The encryption key is
 derived from the wallet password with PBKDF2-SHA-256. Keep the recovery phrase
 and encrypted backups safe. Poqum Wallet cannot recover a forgotten password.
 
-Balance, UTXO, and fee lookups use Mempool.space. Recovery searches also use
-Blockstream Esplora as a fallback. Both services can see queried addresses and
-the request IP.
+Balance, UTXO, and transaction lookups use Mempool.space. Fee estimates try
+Mempool.space first and fall back to Blockstream Esplora if it is unavailable.
+Recovery searches can also fall back to Blockstream Esplora. Both services can
+see queried addresses and the request IP.

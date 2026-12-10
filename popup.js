@@ -19,6 +19,10 @@ const apiBases = {
   mainnet: 'https://mempool.space/api',
   testnet4: 'https://mempool.space/testnet4/api',
 };
+const esploraApiBases = {
+  mainnet: 'https://blockstream.info/api',
+  testnet4: 'https://blockstream.info/testnet4/api',
+};
 const networkNames = { mainnet: 'Bitcoin Mainnet', testnet4: 'Testnet 4' };
 const byId = (id) => document.getElementById(id);
 const sats = (value) => `${Number(value || 0).toLocaleString()} sats`;
@@ -325,24 +329,50 @@ function renderReceiveCopyButton(copied = false) {
     ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span>Copied</span>'
     : '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span>Copy address</span>';
 }
-async function fetchJsonWithTimeout(url, timeoutMs = 30_000, purpose = 'the request') {
+async function fetchJsonWithTimeout(url, timeoutMs = 30_000, purpose = 'the request', provider = 'Mempool.space') {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
-    if (!response.ok) throw new Error(`Mempool.space returned HTTP ${response.status}.`);
+    if (!response.ok) throw new Error(`${provider} returned HTTP ${response.status}.`);
     return await response.json();
   } catch (error) {
     if (controller.signal.aborted) {
-      throw new Error(`Mempool.space timed out while checking ${purpose} after ${Math.round(timeoutMs / 1_000)} seconds. Try again or check your connection.`);
+      throw new Error(`${provider} timed out while checking ${purpose} after ${Math.round(timeoutMs / 1_000)} seconds. Try again or check your connection.`);
     }
     if (error instanceof TypeError) {
-      throw new Error(`Could not reach Mempool.space while checking ${purpose}. Check your connection and try again.`);
+      throw new Error(`Could not reach ${provider} while checking ${purpose}. Check your connection and try again.`);
     }
     throw error;
   } finally {
     clearTimeout(timeout);
   }
+}
+async function fetchRecommendedFeeRate(network, timeoutMs) {
+  const providers = [
+    {
+      name: 'Mempool.space',
+      url: `${apiBases[network]}/v1/fees/recommended`,
+      feeRate: (fees) => [fees.halfHourFee, fees.hourFee],
+    },
+    {
+      name: 'Blockstream Esplora',
+      url: `${esploraApiBases[network]}/fee-estimates`,
+      feeRate: (fees) => [fees['3'], fees['6'], fees['2'], fees['1']],
+    },
+  ];
+  const errors = [];
+  for (const provider of providers) {
+    try {
+      const fees = await fetchJsonWithTimeout(provider.url, timeoutMs, 'the current fee estimate', provider.name);
+      const feeRate = provider.feeRate(fees).map(Number).find((rate) => Number.isFinite(rate) && rate > 0);
+      if (feeRate !== undefined) return Math.max(1, feeRate);
+      throw new Error(`${provider.name} returned no usable fee estimate.`);
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : `${provider.name} failed.`);
+    }
+  }
+  throw new Error(`Fee estimate unavailable from both providers. ${errors.join(' ')}`);
 }
 function withTimeout(promise, timeoutMs, message) {
   return new Promise((resolve, reject) => {
@@ -1429,9 +1459,8 @@ async function loadSendFeeEstimate(spend = currentSpend) {
   renderAmountStep();
   try {
     const network = spend.lock.networkId;
-    const fees = await fetchJsonWithTimeout(`${apiBases[network]}/v1/fees/recommended`, 15_000, 'the current fee estimate');
+    const feeRate = await fetchRecommendedFeeRate(network, 10_000);
     if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return;
-    const feeRate = Math.max(1, Number(fees.halfHourFee || fees.hourFee || 1));
     sendFeeRate = feeRate;
     sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSats(byId('send-amount').value), spend.preferredLockId).locks);
     sendFeeEstimateReady = true;
@@ -1816,8 +1845,7 @@ byId('preview-spend').addEventListener('click', async () => {
         ? 'These older vaults can’t be combined in one send. Spend them individually or use new vaults for a combined send.'
         : 'Not enough confirmed funds across compatible vaults for this amount, the network fee, and a fresh change vault.');
     }
-    const fees = await fetchJsonWithTimeout(`${base}/v1/fees/recommended`, 30_000, 'the current fee estimate');
-    const feeRate = Math.max(1, Number(fees.halfHourFee || fees.hourFee || 1));
+    const feeRate = await fetchRecommendedFeeRate(lock.networkId, 10_000);
     sendFeeRate = feeRate;
     const selectedInputs = [];
     const seenOutpoints = new Set();
