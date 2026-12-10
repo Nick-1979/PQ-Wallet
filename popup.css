@@ -21,7 +21,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .security-hero { padding: 0 0 2px; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .security-mark { width: 54px; height: 54px; margin-bottom: 12px; display: grid; place-items: center; border: 1px solid #8d6bff55; border-radius: 18px; background: radial-gradient(circle, #8d6bff33, #201b41); box-shadow: 0 0 28px #8d6bff20; }
 .security-mark img { width: 54px; height: 54px; }
-.security-logo-animation { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center 42%; border-radius: 0; transform: scale(1.17); }
+.security-logo-animation { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center 50%; border-radius: 0; transform: scale(1.17); }
 .unlock-panel .security-mark { overflow: hidden; border: 0; border-radius: 50%; background: #09080f; box-shadow: none; }
 .security-eyebrow { display: none; }
 .security-hero h1 { margin: 0; color: #f4f3ff; font-size: 23px; line-height: 1.2; letter-spacing: -.035em; }
@@ -155,6 +155,12 @@ main::-webkit-scrollbar { display: none; }
 .history-item { width: 100%; min-height: 60px; flex-shrink: 0; padding: 9px 12px; display: flex; align-items: center; gap: 12px; border: 1px solid #ffffff0f; border-radius: 14px; color: inherit; background: #13121f; text-align: left; cursor: pointer; }
 .history-check-wrap { min-width: 0; padding: 2px; border-radius: 16px; background: #26243a; transition: background .25s ease; }
 .history-check-wrap .history-item { border: 0; border-radius: 14px; }
+.history-item.pending-interactive { padding: 8px 10px; }
+.history-check-button { padding: 0; border: 0; color: inherit; cursor: pointer; }
+.history-check-button:disabled { cursor: progress; }
+.history-details-button { min-width: 0; min-height: 42px; flex: 1; padding: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 0; border-radius: 9px; color: inherit; background: transparent; text-align: left; }
+.history-details-button:hover .history-content strong { color: #d7d2ff; }
+.history-details-button:focus-visible { outline: 2px solid #818cf8; outline-offset: 2px; }
 .history-check-wrap[data-check-state="checking"] { background: conic-gradient(from var(--history-check-angle, 0deg), #26243a 0 55%, #6f78ff 78%, #e0d8ff 83%, #6f78ff 88%, #26243a 100%); animation: history-border-spin 1.2s linear infinite; box-shadow: 0 0 18px #8d6bff70; }
 .history-check-wrap[data-check-state="waiting"] { background: #f2b84b66; }
 .history-check-wrap.shake { animation: history-row-shake .6s ease; }
@@ -191,8 +197,8 @@ html.fullscreen .transaction-dialog { right: auto; left: 50%; width: min(380px, 
 html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100vw); height: 100vh; }
 .transaction-dialog::backdrop { background: transparent; transition: background-color .28s ease; }
 .transaction-dialog.is-visible::backdrop { background: #05040a9e; }
-.transaction-sheet { position: absolute; right: 0; bottom: 0; left: 0; max-height: 88%; padding: 8px 20px 20px; overflow-y: auto; border-top: 1px solid #2a2840; border-radius: 24px 24px 0 0; background: #12111f; box-shadow: 0 -12px 40px #0008; transform: translateY(100%); transition: transform .32s cubic-bezier(.22,.75,.25,1); }
-.transaction-dialog.is-visible .transaction-sheet { transform: translateY(0); }
+.transaction-sheet { position: absolute; right: 0; bottom: 0; left: 0; max-height: 88%; padding: 8px 20px 20px; overflow-y: auto; border-top: 1px solid #2a2840; border-radius: 24px 24px 0 0; background: #12111f; box-shadow: 0 -12px 40px #0008; transform: translate3d(0, 100%, 0); transition: transform .4s cubic-bezier(.22,.61,.36,1); will-change: transform; }
+.transaction-dialog.is-visible .transaction-sheet { transform: translate3d(0, 0, 0); }
 @media (prefers-reduced-motion: reduce) { .transaction-dialog::backdrop, .transaction-sheet { transition-duration: .01ms; } }
 .transaction-sheet-handle { width: 36px; height: 4px; margin: 0 auto 12px; border-radius: 2px; background: #34305a; }
 .transaction-detail-header { display: flex; align-items: center; gap: 10px; }

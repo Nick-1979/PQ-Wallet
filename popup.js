@@ -51,6 +51,8 @@ let refreshGeneration = 0;
 let btcUsdPrice = 0;
 let bitcoinPriceRequest = null;
 let activeTransactionDetails = null;
+let transactionDetailsCloseTimer = null;
+let transactionDetailsCloseListener = null;
 let onboardingMnemonic = '';
 let attachingRecoveryPhrase = false;
 
@@ -68,6 +70,14 @@ function showSecurity(mode) {
   byId('password-unlock').hidden = mode !== 'unlock';
   byId('password-success').hidden = mode !== 'success';
   for (const id of ['home-view', 'receive-view', 'send-view']) byId(id).hidden = true;
+  if (mode === 'unlock') {
+    const video = byId('unlock-logo-video');
+    video.pause();
+    try { video.currentTime = 0; } catch {}
+    requestAnimationFrame(() => {
+      if (!byId('password-unlock').hidden) video.play().catch(() => {});
+    });
+  }
 }
 
 function sendMessage(message) { return chrome.runtime.sendMessage(message); }
@@ -666,11 +676,20 @@ function renderHistory() {
     for (const tx of transactions) {
       const direction = historyDirection(tx);
       const amountSats = Number.isSafeInteger(tx.amountSats) ? tx.amountSats : Math.abs(Number(tx.netSats || 0));
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = `history-item ${direction}${tx.confirmed ? ' confirmed' : ' pending'}`;
-      item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, ${tx.confirmed ? 'confirmed. Open transaction details.' : 'unconfirmed. Check confirmation status.'}`);
-      const icon = document.createElement('span');
+      const item = document.createElement(tx.confirmed ? 'button' : 'div');
+      if (tx.confirmed) item.type = 'button';
+      item.className = `history-item ${direction}${tx.confirmed ? ' confirmed' : ' pending pending-interactive'}`;
+      if (tx.confirmed) item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, confirmed. Open transaction details.`);
+      else {
+        item.setAttribute('role', 'group');
+        item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} transaction, unconfirmed`);
+      }
+      const icon = document.createElement(tx.confirmed ? 'span' : 'button');
+      if (!tx.confirmed) {
+        icon.type = 'button';
+        icon.setAttribute('aria-label', 'Check whether this transaction is confirmed');
+        icon.title = 'Check confirmation status';
+      }
       icon.className = 'history-icon';
       icon.innerHTML = !tx.confirmed
         ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
@@ -696,14 +715,29 @@ function renderHistory() {
       usd.textContent = balanceHidden ? '••••' : usdForSats(amountSats);
       usd.hidden = !usd.textContent;
       amountBox.append(amount, usd);
-      item.append(icon, content, amountBox);
       if (tx.confirmed) {
+        item.append(icon, content, amountBox);
         item.addEventListener('click', () => { void showTransactionDetails(tx); });
         group.append(item);
       } else {
         const checkWrap = document.createElement('div');
         checkWrap.className = 'history-check-wrap';
-        item.addEventListener('click', () => { void checkTransactionConfirmation(tx, item, checkWrap); });
+        const detailsButton = document.createElement('button');
+        detailsButton.type = 'button';
+        detailsButton.className = 'history-details-button';
+        detailsButton.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, unconfirmed. Open transaction details.`);
+        detailsButton.append(content, amountBox);
+        icon.classList.add('history-check-button');
+        item.addEventListener('click', () => { void showTransactionDetails(tx); });
+        icon.addEventListener('click', (event) => {
+          event.stopPropagation();
+          void checkTransactionConfirmation(tx, item, checkWrap, icon);
+        });
+        detailsButton.addEventListener('click', (event) => {
+          event.stopPropagation();
+          void showTransactionDetails(tx);
+        });
+        item.append(icon, detailsButton);
         checkWrap.append(item);
         group.append(checkWrap);
       }
@@ -712,12 +746,12 @@ function renderHistory() {
   }
 }
 
-async function checkTransactionConfirmation(tx, row, wrap) {
+async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
   if (wrap.dataset.checkState === 'checking' || tx.confirmed) return;
   wrap.dataset.checkState = 'checking';
-  row.disabled = true;
+  checkButton.disabled = true;
   row.setAttribute('aria-busy', 'true');
-  const icon = row.querySelector('.history-icon');
+  const icon = checkButton;
   const pendingIcon = icon?.innerHTML || '';
   if (icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>';
   const subtitle = row.querySelector('.history-content span');
@@ -751,7 +785,7 @@ async function checkTransactionConfirmation(tx, row, wrap) {
       wrap.classList.add('shake');
       if (icon) icon.innerHTML = pendingIcon;
       if (subtitle) subtitle.textContent = 'Still unconfirmed · checked just now';
-      row.setAttribute('aria-label', 'Still unconfirmed. Tap to check again.');
+      checkButton.setAttribute('aria-label', 'Still unconfirmed. Activate the clock icon to check again.');
       window.setTimeout(() => { if (!tx.confirmed) delete wrap.dataset.checkState; }, 1_200);
     }
   } catch {
@@ -760,11 +794,11 @@ async function checkTransactionConfirmation(tx, row, wrap) {
     void wrap.offsetWidth;
     wrap.classList.add('shake');
     if (icon) icon.innerHTML = pendingIcon;
-    if (subtitle) subtitle.textContent = 'Could not check · tap to retry';
-    row.setAttribute('aria-label', 'Could not check confirmation. Tap to try again.');
+    if (subtitle) subtitle.textContent = 'Could not check · select clock to retry';
+    checkButton.setAttribute('aria-label', 'Could not check confirmation. Activate the clock icon to try again.');
     window.setTimeout(() => { if (!tx.confirmed) delete wrap.dataset.checkState; }, 1_200);
   } finally {
-    row.disabled = false;
+    checkButton.disabled = false;
     row.removeAttribute('aria-busy');
     if (tx.confirmed && icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
     if (subtitle && tx.confirmed) subtitle.textContent = transactionTimeLabel(tx) + ' · Confirmed';
@@ -773,16 +807,27 @@ async function checkTransactionConfirmation(tx, row, wrap) {
 }
 
 async function showTransactionDetails(tx) {
+  clearTimeout(transactionDetailsCloseTimer);
+  transactionDetailsCloseTimer = null;
+  const dialog = byId('transaction-dialog');
+  const sheet = dialog.querySelector('.transaction-sheet');
+  if (transactionDetailsCloseListener) {
+    sheet.removeEventListener('transitionend', transactionDetailsCloseListener);
+    transactionDetailsCloseListener = null;
+  }
   activeTransactionDetails = tx;
   byId('transaction-detail-copy-status').textContent = '';
   byId('transaction-detail-copy').setAttribute('aria-label', 'Copy transaction ID');
   renderTransactionDetails(tx);
-  const dialog = byId('transaction-dialog');
   if (!dialog.open) {
     dialog.showModal();
-    requestAnimationFrame(() => requestAnimationFrame(() => {
+    // Establish the off-screen transform before starting the slide-in.
+    void sheet.offsetHeight;
+    requestAnimationFrame(() => {
       if (dialog.open) dialog.classList.add('is-visible');
-    }));
+    });
+  } else {
+    dialog.classList.add('is-visible');
   }
   const networkId = tx.networkId || activeNetworkId;
   try {
@@ -808,12 +853,40 @@ async function showTransactionDetails(tx) {
     const stored = await chrome.storage.local.get(HISTORY_KEY);
     const byNetwork = stored[HISTORY_KEY] && typeof stored[HISTORY_KEY] === 'object' ? stored[HISTORY_KEY] : {};
     byNetwork[networkId] = (Array.isArray(byNetwork[networkId]) ? byNetwork[networkId] : []).map((entry) => entry.txid === tx.txid
-      ? { ...entry, feeSats: tx.feeSats, blockHeight: tx.blockHeight, confirmations: tx.confirmations }
+      ? {
+          ...entry,
+          feeSats: tx.feeSats,
+          confirmed: tx.confirmed,
+          blockHeight: tx.blockHeight,
+          blockTime: tx.blockTime,
+          confirmations: tx.confirmations,
+        }
       : entry);
     await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
+    renderHistory();
   } catch {
     // Keep the transaction sheet usable with cached history when details are unavailable.
   }
+}
+
+function closeTransactionDetails() {
+  const dialog = byId('transaction-dialog');
+  if (!dialog.open || transactionDetailsCloseTimer) return;
+  const sheet = dialog.querySelector('.transaction-sheet');
+  dialog.classList.remove('is-visible');
+  const finishClose = (event) => {
+    if (event && (event.target !== sheet || event.propertyName !== 'transform')) return;
+    clearTimeout(transactionDetailsCloseTimer);
+    transactionDetailsCloseTimer = null;
+    if (transactionDetailsCloseListener) {
+      sheet.removeEventListener('transitionend', transactionDetailsCloseListener);
+      transactionDetailsCloseListener = null;
+    }
+    if (dialog.open) dialog.close();
+  };
+  transactionDetailsCloseListener = finishClose;
+  sheet.addEventListener('transitionend', finishClose);
+  transactionDetailsCloseTimer = window.setTimeout(() => finishClose(), 500);
 }
 
 function renderTransactionDetails(tx) {
@@ -1684,10 +1757,21 @@ byId('copy-receive').addEventListener('click', async () => {
 });
 document.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => byId(button.dataset.close).close()));
 document.querySelectorAll('dialog').forEach((element) => element.addEventListener('click', (event) => {
-  if (event.target === element) element.close();
+  if (event.target !== element) return;
+  if (element.id === 'transaction-dialog') closeTransactionDetails();
+  else element.close();
 }));
-byId('transaction-detail-close').addEventListener('click', () => byId('transaction-dialog').close());
+byId('transaction-detail-close').addEventListener('click', closeTransactionDetails);
+byId('transaction-dialog').addEventListener('cancel', (event) => {
+  event.preventDefault();
+  closeTransactionDetails();
+});
 byId('transaction-dialog').addEventListener('close', () => {
+  clearTimeout(transactionDetailsCloseTimer);
+  transactionDetailsCloseTimer = null;
+  const sheet = byId('transaction-dialog').querySelector('.transaction-sheet');
+  if (transactionDetailsCloseListener) sheet.removeEventListener('transitionend', transactionDetailsCloseListener);
+  transactionDetailsCloseListener = null;
   activeTransactionDetails = null;
   byId('transaction-dialog').classList.remove('is-visible');
 });
