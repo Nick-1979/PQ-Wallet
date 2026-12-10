@@ -651,6 +651,10 @@ function renderHistory() {
   const visibleActivity = activity.filter((tx) => historyDirection(tx));
   const hasPendingReceive = visibleActivity.some((tx) => !tx.confirmed && historyDirection(tx) === 'received');
   byId('history-empty').hidden = visibleActivity.length > 0 || pendingBalance !== 0;
+  byId('history-empty-copy').textContent = activeNetworkId === 'testnet4'
+    ? 'Get free test coins from the Testnet 4 faucet and they will show up here.'
+    : 'Your Bitcoin transactions will show up here.';
+  byId('history-empty-faucet').hidden = activeNetworkId !== 'testnet4';
   if (pendingBalance !== 0 && !hasPendingReceive) {
     const item = document.createElement('button');
     item.type = 'button';
@@ -1780,7 +1784,6 @@ byId('network-sheet').addEventListener('keydown', (event) => {
 });
 byId('send-open').addEventListener('click', () => openSend());
 byId('receive-open').addEventListener('click', () => receive().catch((error) => showBalanceStatus(error.message || 'Could not open receive.')));
-byId('empty-receive').addEventListener('click', () => receive().catch((error) => showBalanceStatus(error.message || 'Could not open receive.')));
 const settingsDrawer = byId('settings-drawer');
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.type === 'pq-wallet:camera-permission-granted') {

@@ -200,7 +200,26 @@
         <div class="history-sheet-handle" aria-hidden="true"></div>
         <div class="section-title"><div><h2 id="history-title">Recent transactions</h2></div></div>
         <div id="history-list" class="history-list"></div>
-        <div id="history-empty" class="empty-state" hidden><p>No transactions found for this network.</p><button id="empty-receive" type="button" class="text-action">Receive with a new vault</button></div>
+        <div id="history-empty" class="history-empty" hidden>
+          <div class="history-empty-art" aria-hidden="true">
+            <span class="history-empty-glow"></span>
+            <svg viewBox="0 0 176 80" aria-hidden="true">
+              <polygon points="18,40 35,10.6 69,10.6 86,40 69,69.4 35,69.4" fill="#EDE9FE"></polygon>
+              <polygon points="90,40 107,10.6 141,10.6 158,40 141,69.4 107,69.4" fill="#EDE9FE"></polygon>
+              <polygon points="37,40 44.5,27 59.5,27 67,40 59.5,53 44.5,53" fill="#1E1B4B"></polygon>
+              <polygon points="109,40 116.5,27 131.5,27 139,40 131.5,53 116.5,53" fill="#1E1B4B"></polygon>
+              <circle cx="47" cy="34" r="3.2" fill="#EDE9FE"></circle>
+              <circle cx="119" cy="34" r="3.2" fill="#EDE9FE"></circle>
+            </svg>
+            <i class="history-empty-star star-one"></i><i class="history-empty-star star-two"></i><i class="history-empty-star star-three"></i>
+          </div>
+          <strong>No transactions yet</strong>
+          <p id="history-empty-copy"></p>
+          <a id="history-empty-faucet" class="history-empty-faucet" href="https://coinfaucet.eu/en/btc-testnet4/" target="_blank" rel="noopener noreferrer" hidden>
+            Get testnet coins
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"></path></svg>
+          </a>
+        </div>
       </section>
     </main>
     </section>
