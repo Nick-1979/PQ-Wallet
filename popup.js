@@ -569,7 +569,6 @@ function renderBalance() {
   const checked = currentLocks.filter((lock) => lock.balance?.checkedAt);
   if (!currentLocks.length && !snapshot?.checkedAt) showBalanceStatus('Create a vault to get a receive address.');
   else if (!checked.length && !snapshot?.checkedAt) showBalanceStatus('Balance has not been checked yet.');
-  else if (!allLocksChecked && snapshot?.checkedAt) showBalanceStatus('Showing saved balance while refreshing.');
   else showBalanceStatus('');
 }
 
