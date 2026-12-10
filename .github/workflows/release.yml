@@ -29,6 +29,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - run: npm run build:wasm
       - run: npm run test:client
+      - run: npm run test:spend-parity
       - run: npm run build:release
       - uses: actions/upload-artifact@v4
         with:
@@ -57,6 +58,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - run: npm run build:wasm
       - run: npm run test:client
+      - run: npm run test:spend-parity
       - run: npm run release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

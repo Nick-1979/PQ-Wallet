@@ -6,12 +6,12 @@ import pathlib
 import subprocess
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-EXT = ROOT / "extension"
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+EXT = ROOT
 WASM = EXT / "engine/target/wasm32-unknown-unknown/release/pqsb_core.wasm"
 REFERENCE = pathlib.Path(os.environ.get(
     "PQSB_REFERENCE_DIR",
-    "/private/tmp/pqsb-nick-1979/pqai-btc-everything/implementation-app",
+    pathlib.Path(__file__).resolve().parent / "reference",
 ))
 if not REFERENCE.is_dir():
     raise SystemExit(f"Python PQSB reference not found: {REFERENCE}")

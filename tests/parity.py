@@ -8,12 +8,12 @@ import shutil
 import subprocess
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-EXT = ROOT / "extension"
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+EXT = ROOT
 ENGINE = EXT / "engine"
 REFERENCE = pathlib.Path(os.environ.get(
     "PQSB_REFERENCE_DIR",
-    "/private/tmp/pqsb-nick-1979/pqai-btc-everything/implementation-app",
+    pathlib.Path(__file__).resolve().parent / "reference",
 ))
 LEVELS = (64, 72, 80, 87, 88, 95)
 VENDOR = os.environ.get("PQSB_CARGO_VENDOR")
