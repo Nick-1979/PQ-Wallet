@@ -372,7 +372,8 @@ async function fetchRecommendedFeeRate(network, timeoutMs) {
       errors.push(error instanceof Error ? error.message : `${provider.name} failed.`);
     }
   }
-  throw new Error(`Fee estimate unavailable from both providers. ${errors.join(' ')}`);
+  console.warn('Fee estimate lookup failed for all providers.', errors);
+  throw new Error('Couldn’t get the network fee. Check your connection and try again.');
 }
 function withTimeout(promise, timeoutMs, message) {
   return new Promise((resolve, reject) => {
