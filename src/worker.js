@@ -216,19 +216,6 @@ async function createWalletPassword(message) {
   return { migratedVaults: Object.keys(locks).length, hasKeyring: true };
 }
 
-async function attachRecoveryPhrase(message) {
-  const seed = await seedFromRecoveryPhrase(message.mnemonic);
-  const seedHex = toHex(seed);
-  seed.fill(0);
-  return updateWallet((wallet) => {
-    if (wallet.seed) throw new Error('This wallet already has a recovery keyring.');
-    wallet.seed = seedHex;
-    wallet.derivationVersion = 1;
-    wallet.nextIndex = 0;
-    return { hasKeyring: true };
-  });
-}
-
 async function unlockWallet(message) {
   const passphrase = typeof message.passphrase === 'string' ? message.passphrase : '';
   const stored = await chrome.storage.local.get(WALLET_KEY);
@@ -698,8 +685,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         ? getOnboardingPhrase()
       : message?.type === 'pqsb:complete-onboarding'
         ? completeOnboarding()
-      : message?.type === 'pqsb:attach-recovery-phrase'
-        ? attachRecoveryPhrase(message)
       : message?.type === 'pqsb:unlock-wallet'
         ? unlockWallet(message)
       : message?.type === 'pqsb:change-wallet-password'

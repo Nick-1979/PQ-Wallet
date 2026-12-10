@@ -62,7 +62,6 @@ let activeTransactionDetails = null;
 let transactionDetailsCloseTimer = null;
 let transactionDetailsCloseListener = null;
 let onboardingMnemonic = '';
-let attachingRecoveryPhrase = false;
 
 function showView(view) {
   byId('security-view').hidden = true;
@@ -2272,7 +2271,6 @@ function updatePasswordSetup() {
 
 function beginSeedSetup() {
   onboardingMnemonic = generateMnemonic(wordlist, 256);
-  attachingRecoveryPhrase = false;
   byId('seed-setup-title').textContent = 'Back up your wallet';
   byId('seed-setup-description').textContent = 'These 24 words derive your PQSB vault keys. Write them down in order and store them offline.';
   byId('seed-continue').querySelector('span').textContent = 'Continue';
@@ -2286,42 +2284,11 @@ function beginSeedSetup() {
   setDisabled('seed-continue', true);
   showSecurity('seed');
 }
-function beginSeedAttachment() {
-  onboardingMnemonic = generateMnemonic(wordlist, 256);
-  attachingRecoveryPhrase = true;
-  byId('seed-setup-title').textContent = 'Add a recovery key';
-  byId('seed-setup-description').textContent = 'This phrase derives new PQSB vault keys. Keep an encrypted backup of your existing vault records too.';
-  byId('seed-continue').querySelector('span').textContent = 'Save recovery key';
-  byId('seed-words').replaceChildren(...onboardingMnemonic.split(' ').map((word, index) => {
-    const item = document.createElement('li');
-    item.innerHTML = `<span>${index + 1}</span><strong></strong>`;
-    item.querySelector('strong').textContent = word;
-    return item;
-  }));
-  byId('seed-saved').checked = false;
-  setDisabled('seed-continue', true);
-  showSecurity('seed');
-}
 byId('seed-saved').addEventListener('change', () => { setDisabled('seed-continue', !byId('seed-saved').checked); });
 byId('seed-continue').addEventListener('click', async () => {
   if (!byId('seed-saved').checked) return;
-  if (!attachingRecoveryPhrase) { showSecurity('setup'); byId('setup-password').focus(); return; }
-  const button = byId('seed-continue');
-  button.disabled = true;
-  button.querySelector('span').textContent = 'Saving recovery key…';
-  byId('seed-error').hidden = true;
-  try {
-    const result = await sendMessage({ type: 'pqsb:attach-recovery-phrase', mnemonic: onboardingMnemonic });
-    if (!result?.ok) throw new Error(result?.error || 'Could not save this recovery key.');
-    onboardingMnemonic = '';
-    byId('seed-words').replaceChildren();
-    await initializeWalletContent();
-  } catch (error) {
-    byId('seed-error').textContent = error instanceof Error ? error.message : 'Could not save this recovery key.';
-    byId('seed-error').hidden = false;
-    button.querySelector('span').textContent = 'Save recovery key';
-    setDisabled('seed-continue', !byId('seed-saved').checked);
-  }
+  showSecurity('setup');
+  byId('setup-password').focus();
 });
 byId('copy-seed').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(onboardingMnemonic); byId('copy-seed').textContent = 'Copied'; }
@@ -2759,10 +2726,6 @@ async function initialize() {
   if (!state.unlocked) {
     showSecurity('unlock');
     byId('unlock-password').focus();
-    return;
-  }
-  if (!state.hasKeyring) {
-    beginSeedAttachment();
     return;
   }
   if (state.onboardingComplete === false) {
