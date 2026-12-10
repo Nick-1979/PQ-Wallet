@@ -153,6 +153,18 @@ main::-webkit-scrollbar { display: none; }
 .history-group-label { margin: 3px 0 0; color: #8b89a6; font: 500 11px/14px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .14em; text-transform: uppercase; }
 .history-group { display: flex; flex-direction: column; gap: 6px; }
 .history-item { width: 100%; min-height: 60px; flex-shrink: 0; padding: 9px 12px; display: flex; align-items: center; gap: 12px; border: 1px solid #ffffff0f; border-radius: 14px; color: inherit; background: #13121f; text-align: left; cursor: pointer; }
+.history-check-wrap { min-width: 0; padding: 2px; border-radius: 16px; background: #26243a; transition: background .25s ease; }
+.history-check-wrap .history-item { border: 0; border-radius: 14px; }
+.history-check-wrap[data-check-state="checking"] { background: conic-gradient(from var(--history-check-angle, 0deg), #26243a 0 55%, #6f78ff 78%, #e0d8ff 83%, #6f78ff 88%, #26243a 100%); animation: history-border-spin 1.2s linear infinite; box-shadow: 0 0 18px #8d6bff70; }
+.history-check-wrap[data-check-state="waiting"] { background: #f2b84b66; }
+.history-check-wrap.shake { animation: history-row-shake .6s ease; }
+.history-check-wrap[data-check-state="waiting"] .history-icon { color: #f2b84b; background: #f2b84b1f; }
+.history-check-wrap[data-check-state="confirmed"] { background: #34d399; animation: history-confirm-flash 1.2s ease forwards; }
+.history-check-wrap[data-check-state="confirmed"] .history-icon { color: #34d399; background: #34d39924; }
+@property --history-check-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+@keyframes history-border-spin { to { --history-check-angle: 360deg; } }
+@keyframes history-row-shake { 0%,100% { transform: none; } 15%,55% { transform: translateX(-6px) rotate(-1deg); } 35%,75% { transform: translateX(6px) rotate(1deg); } }
+@keyframes history-confirm-flash { 0%,35% { background: #34d399; } 100% { background: #26243a; } }
 button.history-item:hover { border-color: #34324f; background: #171626; }
 .history-icon { width: 36px; height: 36px; flex-shrink: 0; display: grid; place-items: center; border-radius: 12px; }
 .history-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -160,6 +172,7 @@ button.history-item:hover { border-color: #34324f; background: #171626; }
 .history-item.sent .history-icon { color: #fb7185; background: #fb718524; }
 .history-item.moved .history-icon { color: #a78bfa; background: #a78bfa24; }
 .history-item.pending .history-icon { color: #f2b84b; background: #f2b84b1f; }
+.history-item.is-checking .history-content span { color: #cfc8ff; }
 .history-content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .history-content strong { overflow: hidden; color: #f4f3ff; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .history-content span { overflow: hidden; color: #8b89a6; font-size: 12.5px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }

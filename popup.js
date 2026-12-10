@@ -581,7 +581,8 @@ function renderHistory() {
   const hasPendingReceive = visibleActivity.some((tx) => !tx.confirmed && historyDirection(tx) === 'received');
   byId('history-empty').hidden = visibleActivity.length > 0 || pendingBalance !== 0;
   if (pendingBalance !== 0 && !hasPendingReceive) {
-    const item = document.createElement('article');
+    const item = document.createElement('button');
+    item.type = 'button';
     const direction = pendingBalance > 0 ? 'received' : 'sent';
     item.className = `history-item pending-balance ${direction}`;
     item.title = 'Aggregate unconfirmed balance across your vaults';
@@ -608,11 +609,47 @@ function renderHistory() {
     clock.setAttribute('aria-hidden', 'true');
     clock.innerHTML = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
     const label = document.createElement('span');
+    label.className = 'pending-caption';
     label.textContent = 'Unconfirmed';
     state.append(clock, label);
     amountBox.append(amount, state);
     item.append(icon, content, amountBox);
-    list.append(item);
+    item.setAttribute('aria-label', `${direction === 'received' ? 'Received' : 'Sent'} ${sats(Math.abs(pendingBalance))}, unconfirmed. Tap to refresh transaction status.`);
+    const checkWrap = document.createElement('div');
+    checkWrap.className = 'history-check-wrap';
+    item.addEventListener('click', async () => {
+      if (item.disabled || checkWrap.dataset.checkState === 'checking') return;
+      item.disabled = true;
+      checkWrap.dataset.checkState = 'checking';
+      label.textContent = 'Checking confirmation…';
+      try {
+        await refreshBalances();
+        const stillPending = currentLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0) !== 0;
+        if (stillPending) {
+          const liveWrap = document.querySelector('.pending-balance')?.closest('.history-check-wrap') || checkWrap;
+          const liveLabel = liveWrap.querySelector('.pending-caption');
+          liveWrap.dataset.checkState = 'waiting';
+          liveWrap.classList.remove('shake');
+          void liveWrap.offsetWidth;
+          liveWrap.classList.add('shake');
+          if (liveLabel) liveLabel.textContent = 'Still unconfirmed · checked just now';
+          window.setTimeout(() => { delete liveWrap.dataset.checkState; }, 1_200);
+        } else {
+          checkWrap.dataset.checkState = 'confirmed';
+        }
+      } catch {
+        checkWrap.dataset.checkState = 'waiting';
+        checkWrap.classList.remove('shake');
+        void checkWrap.offsetWidth;
+        checkWrap.classList.add('shake');
+        label.textContent = 'Could not check · tap to retry';
+        window.setTimeout(() => { delete checkWrap.dataset.checkState; }, 1_200);
+      } finally {
+        item.disabled = false;
+      }
+    });
+    checkWrap.append(item);
+    list.append(checkWrap);
   }
   const groups = new Map();
   for (const tx of visibleActivity.slice(0, 10)) {
@@ -633,7 +670,7 @@ function renderHistory() {
       const item = document.createElement('button');
       item.type = 'button';
       item.className = `history-item ${direction}${tx.confirmed ? ' confirmed' : ' pending'}`;
-      item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, ${tx.confirmed ? 'confirmed' : 'unconfirmed'}. Open transaction details.`);
+      item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, ${tx.confirmed ? 'confirmed. Open transaction details.' : 'unconfirmed. Check confirmation status.'}`);
       const icon = document.createElement('span');
       icon.className = 'history-icon';
       icon.innerHTML = !tx.confirmed
@@ -661,10 +698,78 @@ function renderHistory() {
       usd.hidden = !usd.textContent;
       amountBox.append(amount, usd);
       item.append(icon, content, amountBox);
-      item.addEventListener('click', () => { void showTransactionDetails(tx); });
-      group.append(item);
+      if (tx.confirmed) {
+        item.addEventListener('click', () => { void showTransactionDetails(tx); });
+        group.append(item);
+      } else {
+        const checkWrap = document.createElement('div');
+        checkWrap.className = 'history-check-wrap';
+        item.addEventListener('click', () => { void checkTransactionConfirmation(tx, item, checkWrap); });
+        checkWrap.append(item);
+        group.append(checkWrap);
+      }
     }
     list.append(group);
+  }
+}
+
+async function checkTransactionConfirmation(tx, row, wrap) {
+  if (wrap.dataset.checkState === 'checking' || tx.confirmed) return;
+  wrap.dataset.checkState = 'checking';
+  row.disabled = true;
+  row.setAttribute('aria-busy', 'true');
+  const icon = row.querySelector('.history-icon');
+  const pendingIcon = icon?.innerHTML || '';
+  if (icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>';
+  const subtitle = row.querySelector('.history-content span');
+  const previousSubtitle = subtitle?.textContent || '';
+  if (subtitle) subtitle.textContent = 'Checking confirmation…';
+  const networkId = tx.networkId || activeNetworkId;
+  try {
+    const status = await fetchJsonWithTimeout(
+      `${apiBases[networkId]}/tx/${encodeURIComponent(tx.txid)}/status`,
+      8_000,
+      'transaction confirmation check',
+    );
+    if (status?.confirmed === true && Number(status.block_height) > 0) {
+      tx.confirmed = true;
+      tx.blockHeight = Number(status.block_height);
+      tx.blockTime = Number(status.block_time || tx.blockTime || 0);
+      wrap.dataset.checkState = 'confirmed';
+      const saved = await chrome.storage.local.get(HISTORY_KEY);
+      const byNetwork = saved[HISTORY_KEY] && typeof saved[HISTORY_KEY] === 'object' ? saved[HISTORY_KEY] : {};
+      const entries = Array.isArray(byNetwork[networkId]) ? byNetwork[networkId] : [];
+      byNetwork[networkId] = entries.map((entry) => entry.txid === tx.txid
+        ? { ...entry, confirmed: true, blockHeight: tx.blockHeight, blockTime: tx.blockTime }
+        : entry);
+      await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
+      activity = activity.map((entry) => entry.txid === tx.txid ? tx : entry);
+      window.setTimeout(renderHistory, 1_200);
+    } else {
+      wrap.dataset.checkState = 'waiting';
+      wrap.classList.remove('shake');
+      void wrap.offsetWidth;
+      wrap.classList.add('shake');
+      if (icon) icon.innerHTML = pendingIcon;
+      if (subtitle) subtitle.textContent = 'Still unconfirmed · checked just now';
+      row.setAttribute('aria-label', 'Still unconfirmed. Tap to check again.');
+      window.setTimeout(() => { if (!tx.confirmed) delete wrap.dataset.checkState; }, 1_200);
+    }
+  } catch {
+    wrap.dataset.checkState = 'waiting';
+    wrap.classList.remove('shake');
+    void wrap.offsetWidth;
+    wrap.classList.add('shake');
+    if (icon) icon.innerHTML = pendingIcon;
+    if (subtitle) subtitle.textContent = 'Could not check · tap to retry';
+    row.setAttribute('aria-label', 'Could not check confirmation. Tap to try again.');
+    window.setTimeout(() => { if (!tx.confirmed) delete wrap.dataset.checkState; }, 1_200);
+  } finally {
+    row.disabled = false;
+    row.removeAttribute('aria-busy');
+    if (tx.confirmed && icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+    if (subtitle && tx.confirmed) subtitle.textContent = transactionTimeLabel(tx) + ' · Confirmed';
+    else if (subtitle && !['waiting'].includes(wrap.dataset.checkState)) subtitle.textContent = previousSubtitle;
   }
 }
 
