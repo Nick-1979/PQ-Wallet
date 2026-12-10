@@ -98,11 +98,11 @@ html.sidepanel .security-dialog { left: 0; width: min(380px, 100vw); transform: 
 .field-select { appearance: none; -webkit-appearance: none; border: 1px solid #ffffff14; color: #f4f3ff; background-color: #15142a; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' fill='none' stroke='%238b89a6' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; transition: border-color .15s ease, background-color .15s ease; }
 .field-select:hover { border-color: #575575; background-color: #1c1b34; }
 .field-select:focus-visible { border-color: #818cf8; }
-.settings-button { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid #ffffff14; border-radius: 12px; color: #c9c7e3; background: #15142a; }
+.settings-button { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid #26243a; border-radius: 12px; color: #c9c7e3; background: #141320; }
 .settings-button:hover { background: #201f3a; }
 .settings-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-main { flex: 1; min-height: 0; padding: 6px 16px 0; display: block; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+main { flex: 1; min-height: 0; padding: 3px 16px 0; display: block; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 main::-webkit-scrollbar { display: none; }
 .balance-card { position: sticky; top: 0; z-index: 1; transform-origin: top center; will-change: transform, opacity; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 12px; border: 1px solid #ffffff14; border-radius: 20px; color: #f4f3ff; background: radial-gradient(120% 90% at 0% 0%, #6366f133, transparent 60%), linear-gradient(180deg, #181731, #11101e); }
 .balance-top { display: flex; align-items: center; justify-content: space-between; }
@@ -113,6 +113,7 @@ main::-webkit-scrollbar { display: none; }
 .balance-network-pill[data-network="testnet4"] i { background: #f2b84b; }
 .balance-tools { display: flex; align-items: center; gap: 6px; }
 .icon-button { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid #ffffff14; border-radius: 10px; color: #c9c7e3; background: #ffffff0f; }
+.icon-button.topbar-icon-button { width: 40px; height: 40px; }
 .icon-button:hover { background: #ffffff1a; }
 .icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .icon-button:disabled { opacity: .6; }
