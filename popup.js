@@ -25,6 +25,10 @@ const esploraApiBases = {
 };
 const networkNames = { mainnet: 'Bitcoin Mainnet', testnet4: 'Testnet 4' };
 const byId = (id) => document.getElementById(id);
+const setDisabled = (id, disabled) => {
+  const element = byId(id);
+  if (element) element.disabled = disabled;
+};
 const sats = (value) => `${Number(value || 0).toLocaleString()} sats`;
 let activeNetworkId = 'testnet4';
 let allLocks = [];
@@ -151,7 +155,7 @@ function renderRecipientEntry() {
     validation.className = 'address-validation';
     validation.hidden = true;
   }
-  byId('continue-recipient').disabled = !valid || !currentSpend || !currentSpend.sourceCanCover;
+  setDisabled('continue-recipient', !valid || !currentSpend || !currentSpend.sourceCanCover);
 }
 function parseBitcoinPaymentCode(rawValue) {
   const raw = String(rawValue || '').trim();
@@ -390,10 +394,32 @@ function showBalanceStatus(message, success = false) {
   status.className = `balance-status${success ? ' ok' : ''}`;
 }
 function setRefreshIndicator(state) {
-  const dot = document.querySelector('.network-select .network-dot');
+  const dot = byId('drawer-network-dot');
   if (!dot) return;
   dot.classList.toggle('is-refreshing', state === 'refreshing');
   dot.classList.toggle('is-refreshed', state === 'refreshed');
+}
+function renderDrawerNetwork() {
+  const label = byId('drawer-network-label');
+  const dot = byId('drawer-network-dot');
+  if (!label || !dot) return;
+  label.textContent = activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4';
+  dot.classList.toggle('mainnet-dot', activeNetworkId === 'mainnet');
+  dot.classList.toggle('testnet4-dot', activeNetworkId === 'testnet4');
+  document.querySelectorAll('[data-network-option]').forEach((option) => {
+    const selected = option.dataset.networkOption === activeNetworkId;
+    option.classList.toggle('is-selected', selected);
+    option.setAttribute('aria-checked', String(selected));
+  });
+}
+function setNetworkSheetOpen(open, restoreFocus = true) {
+  const sheet = byId('network-sheet');
+  const trigger = byId('drawer-network-open');
+  if (!sheet || !trigger) return;
+  sheet.hidden = !open;
+  trigger.setAttribute('aria-expanded', String(open));
+  if (open) requestAnimationFrame(() => document.querySelector('[data-network-option].is-selected')?.focus());
+  else if (restoreFocus) trigger.focus({ preventScroll: true });
 }
 function setSendStatus(message, success = false, warning = false) {
   const inSearch = sendStage === 'search';
@@ -579,6 +605,12 @@ function persistNetworkState(locks, networkId, history = undefined) {
 }
 
 function renderBalance() {
+  const networkPill = byId('balance-network-pill');
+  if (networkPill) {
+    networkPill.hidden = activeNetworkId !== 'testnet4';
+    networkPill.dataset.network = activeNetworkId;
+    byId('balance-network-label').textContent = activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4';
+  }
   const snapshot = networkSnapshots[activeNetworkId];
   const allLocksChecked = currentLocks.length > 0 && currentLocks.every((lock) => lock.balance?.checkedAt);
   const confirmed = !allLocksChecked && Number.isFinite(Number(snapshot?.confirmed))
@@ -1448,7 +1480,7 @@ function renderAmountStep() {
     button.classList.toggle('is-selected', amount > 0 && value === amount);
   });
   const fits = sendFeeEstimateReady && amount > 0 && plan.canCover && plan.fee <= 20_000;
-  byId('preview-spend').disabled = !fits;
+  setDisabled('preview-spend', !fits);
 }
 
 async function loadSendFeeEstimate(spend = currentSpend) {
@@ -1511,7 +1543,7 @@ function openSend(preferredLockId = null) {
   byId('send-error').hidden = true;
   byId('send-error').className = 'flow-status';
   setStage('recipient');
-  byId('continue-recipient').disabled = !selected || initialMax <= 0;
+  setDisabled('continue-recipient', !selected || initialMax <= 0);
   const hasCachedConfirmedBalance = currentLocks.some((lock) => Number(lock.balance?.confirmed || 0) > 0 && !lock.spentBy && !lock.lock?.spent_by);
   const hasMultiOutputVault = currentLocks.some((lock) => Array.isArray(lock.confirmedUtxos)
     && lock.confirmedUtxos.filter((utxo) => utxo?.status?.confirmed && Number(utxo.value) > 0).length > 1);
@@ -1689,6 +1721,7 @@ byId('coin-unit').addEventListener('click', () => {
 });
 byId('network').addEventListener('change', async () => {
   activeNetworkId = byId('network').value;
+  renderDrawerNetwork();
   setRefreshIndicator('idle');
   await chrome.storage.local.set({ [NETWORK_KEY]: activeNetworkId });
   await loadLocks();
@@ -1696,6 +1729,24 @@ byId('network').addEventListener('change', async () => {
   renderDrawerAddresses();
   void refreshBitcoinPrice({ force: true });
   if (currentLocks.length) refreshBalances();
+});
+byId('drawer-network-open').addEventListener('click', () => setNetworkSheetOpen(true));
+document.querySelectorAll('[data-network-option]').forEach((option) => option.addEventListener('click', () => {
+  const network = option.dataset.networkOption;
+  if (!networkNames[network] || network === activeNetworkId) {
+    setNetworkSheetOpen(false);
+    return;
+  }
+  byId('network').value = network;
+  byId('network').dispatchEvent(new Event('change', { bubbles: true }));
+  setNetworkSheetOpen(false);
+}));
+byId('network-sheet-backdrop').addEventListener('click', () => setNetworkSheetOpen(false));
+byId('network-sheet').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    setNetworkSheetOpen(false);
+  }
 });
 byId('send-open').addEventListener('click', () => openSend());
 byId('receive-open').addEventListener('click', () => receive().catch((error) => showBalanceStatus(error.message || 'Could not open receive.')));
@@ -1721,6 +1772,7 @@ chrome.runtime.onMessage.addListener((message) => {
   byId('unlock-error').hidden = false;
 });
 function closeSettingsDrawer() {
+  setNetworkSheetOpen(false, false);
   if (settingsDrawer.contains(document.activeElement)) byId('settings-open').focus({ preventScroll: true });
   settingsDrawer.classList.remove('is-open');
   settingsDrawer.setAttribute('aria-hidden', 'true');
@@ -2182,7 +2234,7 @@ function updatePasswordSetup() {
   const matches = confirmation.length > 0 && confirmation === password;
   byId('password-match').textContent = !confirmation ? '' : matches ? 'Passwords match.' : 'Passwords don’t match.';
   byId('password-match').className = `security-hint${confirmation ? matches ? ' success' : ' error' : ''}`;
-  byId('create-wallet-password').disabled = !checks.every(Boolean) || !matches || !byId('password-ack').checked;
+  setDisabled('create-wallet-password', !checks.every(Boolean) || !matches || !byId('password-ack').checked);
 }
 
 function beginSeedSetup() {
@@ -2198,7 +2250,7 @@ function beginSeedSetup() {
     return item;
   }));
   byId('seed-saved').checked = false;
-  byId('seed-continue').disabled = true;
+  setDisabled('seed-continue', true);
   showSecurity('seed');
 }
 function beginSeedAttachment() {
@@ -2214,10 +2266,10 @@ function beginSeedAttachment() {
     return item;
   }));
   byId('seed-saved').checked = false;
-  byId('seed-continue').disabled = true;
+  setDisabled('seed-continue', true);
   showSecurity('seed');
 }
-byId('seed-saved').addEventListener('change', () => { byId('seed-continue').disabled = !byId('seed-saved').checked; });
+byId('seed-saved').addEventListener('change', () => { setDisabled('seed-continue', !byId('seed-saved').checked); });
 byId('seed-continue').addEventListener('click', async () => {
   if (!byId('seed-saved').checked) return;
   if (!attachingRecoveryPhrase) { showSecurity('setup'); byId('setup-password').focus(); return; }
@@ -2235,7 +2287,7 @@ byId('seed-continue').addEventListener('click', async () => {
     byId('seed-error').textContent = error instanceof Error ? error.message : 'Could not save this recovery key.';
     byId('seed-error').hidden = false;
     button.querySelector('span').textContent = 'Save recovery key';
-    button.disabled = !byId('seed-saved').checked;
+    setDisabled('seed-continue', !byId('seed-saved').checked);
   }
 });
 byId('copy-seed').addEventListener('click', async () => {
@@ -2623,7 +2675,10 @@ byId('drawer-save-level').addEventListener('click', async () => {
   defaultLevel = level;
 });
 document.querySelectorAll('.drawer-backup-form input').forEach((input) => input.addEventListener('input', () => {
-  byId('drawer-create-backup').disabled = byId('drawer-backup-passphrase').value.length < 12 || byId('drawer-backup-passphrase').value !== byId('drawer-backup-confirm').value;
+  const passphrase = byId('drawer-backup-passphrase');
+  const confirmation = byId('drawer-backup-confirm');
+  if (!passphrase || !confirmation) return;
+  setDisabled('drawer-create-backup', passphrase.value.length < 12 || passphrase.value !== confirmation.value);
 }));
 
 let lastSessionTouch = 0;
@@ -2646,6 +2701,7 @@ async function initializeWalletContent() {
   const savedLevel = Number(stored[LEVEL_KEY]);
   if (SUPPORTED_LEVELS.includes(savedLevel)) defaultLevel = savedLevel;
   byId('network').value = activeNetworkId;
+  renderDrawerNetwork();
   await loadCachedBitcoinPrice();
   void refreshBitcoinPrice({ force: true });
   const locks = await loadLocks();

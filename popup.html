@@ -50,14 +50,15 @@
     </section>
     <section id="home-view" class="app-view home-view" hidden>
     <header class="topbar">
-      <a class="brand" href="#home" aria-label="Poqum Wallet home"><img class="brand-icon" src="icons/pq-owl-app-icon-dark.svg" alt=""><strong>Poqum Wallet</strong></a>
+      <div class="brand"><img class="brand-icon" src="icons/pq-owl-mark.svg" alt="Poqum Wallet"></div>
       <div class="topbar-actions">
-        <label class="network-select"><span class="visually-hidden">Bitcoin network</span><i class="network-dot" aria-hidden="true"></i>
-          <select id="network" aria-label="Choose Bitcoin network">
-            <option value="mainnet">Mainnet</option>
-            <option value="testnet4" selected>Testnet 4</option>
-          </select>
-        </label>
+        <select id="network" aria-label="Choose Bitcoin network" hidden>
+          <option value="mainnet">Mainnet</option>
+          <option value="testnet4" selected>Testnet 4</option>
+        </select>
+        <button id="visibility-toggle" class="icon-button topbar-icon-button" type="button" aria-label="Hide balance" title="Hide balance">
+          <svg id="visibility-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
         <button id="settings-open" class="settings-button" type="button" aria-label="Open wallet settings" title="Settings">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
         </button>
@@ -69,6 +70,13 @@
       <nav class="settings-drawer-panel">
         <button id="drawer-close" class="settings-drawer-close" type="button" aria-label="Back to wallet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
         <div id="settings-menu-home" class="drawer-screen">
+        <section class="drawer-network-section" aria-labelledby="drawer-network-heading">
+          <div id="drawer-network-heading" class="drawer-network-heading">Network</div>
+          <button id="drawer-network-open" class="drawer-network-row" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="network-sheet">
+            <i id="drawer-network-dot" class="drawer-network-dot testnet4-dot" aria-hidden="true"></i><strong id="drawer-network-label">Testnet 4</strong><span>Change</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </section>
+        <div class="settings-menu-divider drawer-network-divider"></div>
         <div class="settings-menu-group">
           <div class="settings-menu-heading">View</div>
           <button id="open-fullscreen" class="settings-menu-item" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg><span>Open full screen</span><svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
@@ -139,6 +147,21 @@
           </div>
         </section>
       </nav>
+      <div id="network-sheet" class="network-sheet" hidden>
+        <button id="network-sheet-backdrop" class="network-sheet-backdrop" type="button" aria-label="Close network selection"></button>
+        <section class="network-sheet-panel" role="dialog" aria-modal="true" aria-labelledby="network-sheet-title">
+          <div class="network-sheet-handle" aria-hidden="true"></div>
+          <h2 id="network-sheet-title">Select network</h2>
+          <div class="network-sheet-options" role="radiogroup" aria-label="Bitcoin network">
+            <button type="button" class="network-sheet-option mainnet-option" role="radio" aria-checked="false" data-network-option="mainnet">
+              <i class="network-sheet-dot" aria-hidden="true"></i><span><strong>Mainnet</strong><small>Live network. Real bitcoin.</small></span><i class="network-sheet-radio" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="network-sheet-option testnet4-option" role="radio" aria-checked="true" data-network-option="testnet4">
+              <i class="network-sheet-dot" aria-hidden="true"></i><span><strong>Testnet 4</strong><small>Test coins with no real value.</small></span><i class="network-sheet-radio" aria-hidden="true"></i>
+            </button>
+          </div>
+        </section>
+      </div>
       <div id="drawer-password-sheet" class="drawer-password-sheet" hidden>
         <button id="drawer-password-backdrop" class="drawer-password-backdrop" type="button" aria-label="Close password change"></button>
         <section class="drawer-password-card" role="dialog" aria-modal="true" aria-labelledby="drawer-password-title">
@@ -156,11 +179,7 @@
       <section id="balance-card" class="balance-card" aria-labelledby="balance-title">
         <div class="balance-top">
           <span class="balance-label">TOTAL BALANCE</span>
-          <div class="balance-tools">
-            <button id="visibility-toggle" class="icon-button" type="button" aria-label="Hide balance" title="Hide balance">
-              <svg id="visibility-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-            </button>
-          </div>
+          <span id="balance-network-pill" class="balance-network-pill" data-network="testnet4"><i aria-hidden="true"></i><span id="balance-network-label">Testnet 4</span></span>
         </div>
         <div class="balance-amount">
           <h1 id="balance-title"><span id="total-balance">0.00000000</span><button id="coin-unit" class="balance-unit-toggle" type="button" aria-label="Show balance in satoshis">tBTC</button></h1>
