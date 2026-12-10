@@ -24,6 +24,11 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
       - run: npm ci
+      - uses: dtolnay/rust-toolchain@1.93.0
+        with:
+          targets: wasm32-unknown-unknown
+      - run: npm run build:wasm
+      - run: npm run test:client
       - run: npm run build:release
       - uses: actions/upload-artifact@v4
         with:
@@ -47,6 +52,11 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
+      - uses: dtolnay/rust-toolchain@1.93.0
+        with:
+          targets: wasm32-unknown-unknown
+      - run: npm run build:wasm
+      - run: npm run test:client
       - run: npm run release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
