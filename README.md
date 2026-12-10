@@ -24,6 +24,8 @@ output at a time.
 
 ## Install in Chrome
 
+Chrome 116 or later is required for the side panel.
+
 1. Download or clone this repository.
 2. Open `chrome://extensions` and enable **Developer mode**.
 3. Choose **Load unpacked** and select this repository folder.
