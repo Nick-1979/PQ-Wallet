@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 const wasmPath = new URL('../engine/target/wasm32-unknown-unknown/release/pqsb_core.wasm', import.meta.url);
+const testMnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
 test('service worker creates a PQSB receive address and keeps lock secrets in extension storage', async () => {
   const wasmBytes = await readFile(wasmPath);
@@ -46,7 +47,7 @@ test('service worker creates a PQSB receive address and keeps lock secrets in ex
     await import('../src/worker.js?create-lock-test');
     const setup = await new Promise((resolve) => {
       onMessage(
-        { type: 'pqsb:create-wallet-password', passphrase: 'Test Wallet Passphrase 42!' },
+        { type: 'pqsb:create-wallet-password', passphrase: 'Test Wallet Passphrase 42!', mnemonic: testMnemonic },
         { id: 'test-extension' },
         resolve,
       );
