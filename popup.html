@@ -214,13 +214,15 @@
       <div class="receive-heading"><h2 id="receive-title">Your vault address</h2><p id="receive-subtitle"></p></div>
       <div class="receive-qr-card"><canvas id="receive-qr" width="192" height="192" aria-label="QR code for this vault address"></canvas></div>
       <p id="receive-address" class="receive-address"></p>
-      <div class="receive-actions">
-        <button id="copy-receive" type="button" class="primary receive-copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span>Copy address</span></button>
-        <a id="receive-explorer" class="receive-icon-action" target="_blank" rel="noopener noreferrer" aria-label="Open in explorer" title="Open in explorer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
-        <button id="share-receive" class="receive-icon-action" type="button" aria-label="Share address" title="Share address"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg></button>
-      </div>
-      <p class="receive-warning">Only send funds on <strong id="receive-network-name"></strong> to this one-time vault address.</p>
       <p id="receive-status" class="flow-status" role="status" aria-live="polite"></p>
+      <div class="receive-footer">
+        <div class="receive-actions">
+          <button id="copy-receive" type="button" class="primary receive-copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span>Copy address</span></button>
+          <a id="receive-explorer" class="receive-icon-action" target="_blank" rel="noopener noreferrer" aria-label="Open in explorer" title="Open in explorer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+          <button id="share-receive" class="receive-icon-action" type="button" aria-label="Share address" title="Share address"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg></button>
+        </div>
+        <p class="receive-warning">Only send funds on <strong id="receive-network-name"></strong> to this one-time vault address.</p>
+      </div>
       <section id="share-sheet" class="share-sheet" hidden aria-label="Share address">
         <button id="share-overlay" class="share-overlay" type="button" aria-label="Close share options"></button>
         <div class="share-sheet-panel">

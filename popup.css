@@ -276,6 +276,9 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 .receive-view .receive-heading { margin-top: 0; gap: 2px; }
 .receive-view .receive-heading h2 { font-size: 21px; }
 .receive-view .receive-address { margin-top: 0; padding: 10px; color: #8d8fa8; font-size: 13px; line-height: 1.55; letter-spacing: 0; }
+.receive-footer { flex: 0 0 auto; margin-top: auto; }
+.receive-footer .receive-actions { margin-top: 0; }
+.receive-view .receive-footer .receive-warning { margin: 8px 0 0; }
 .address-prefix, .address-suffix { color: #f4f4fb; font-weight: 700; }
 .receive-copy { gap: 8px; font-size: 14px; font-weight: 650; }
 .receive-copy svg { width: 17px; height: 17px; flex: 0 0 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
