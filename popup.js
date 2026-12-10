@@ -1068,7 +1068,6 @@ async function refreshBalances() {
       }
       return { lock, txs, historyError };
     }));
-    const failed = results.filter((result) => result.status === 'rejected').length;
     const selectedNetworkFailures = results.filter((result, index) => lockList[index].networkId === historyNetworkId && result.status === 'rejected').length;
     const relevantResults = results.filter((result) => result.status === 'fulfilled' && result.value.lock.networkId === historyNetworkId);
     {
@@ -1199,7 +1198,6 @@ async function refreshBalances() {
     if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
       setRefreshIndicator(selectedNetworkFailures === 0 ? 'refreshed' : 'idle');
     }
-    if (failed) showBalanceStatus(`${failed} lookup(s) failed; stored balances are kept.`);
   } catch (error) {
     if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) setRefreshIndicator('idle');
     showBalanceStatus(error instanceof Error ? error.message : 'Could not refresh balances.');
