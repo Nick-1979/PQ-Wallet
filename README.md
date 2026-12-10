@@ -64,3 +64,12 @@ Balance, UTXO, and transaction lookups use Mempool.space. Fee estimates try
 Mempool.space first and fall back to Blockstream Esplora if it is unavailable.
 Recovery searches can also fall back to Blockstream Esplora. Both services can
 see queried addresses and the request IP.
+
+## Privacy and license
+
+See the [Privacy Policy](PRIVACY.md) for details about local storage, network
+requests, and service providers. Poqum Wallet's original code is licensed
+under the [Apache License 2.0](LICENSE). PQSB-derived portions are covered by
+Espresso Systems' [MIT License](LICENSE-PQSB). Bundled third-party components
+retain their own licenses; font license terms are listed in
+[fonts/LICENSES.txt](fonts/LICENSES.txt).
