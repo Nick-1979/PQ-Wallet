@@ -8,11 +8,19 @@ test('service worker creates a PQSB receive address and keeps lock secrets in ex
   const wasmBytes = await readFile(wasmPath);
   const originalFetch = globalThis.fetch;
   const originalChrome = globalThis.chrome;
-  const originalCrypto = globalThis.crypto;
+  const originalCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
   const stored = {};
   const session = {};
   let onMessage;
-  if (!globalThis.crypto?.subtle) globalThis.crypto = (await import('node:crypto')).webcrypto;
+  let installedCrypto = false;
+  if (!globalThis.crypto?.subtle) {
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: (await import('node:crypto')).webcrypto,
+      writable: true,
+    });
+    installedCrypto = true;
+  }
   globalThis.chrome = {
     runtime: {
       id: 'test-extension',
@@ -71,8 +79,10 @@ test('service worker creates a PQSB receive address and keeps lock secrets in ex
     assert.equal(storedLock.lock.spent_by, null);
   } finally {
     globalThis.fetch = originalFetch;
-    if (originalCrypto === undefined) delete globalThis.crypto;
-    else globalThis.crypto = originalCrypto;
+    if (installedCrypto) {
+      if (originalCryptoDescriptor) Object.defineProperty(globalThis, 'crypto', originalCryptoDescriptor);
+      else delete globalThis.crypto;
+    }
     if (originalChrome === undefined) delete globalThis.chrome;
     else globalThis.chrome = originalChrome;
   }
