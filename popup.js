@@ -1692,6 +1692,7 @@ byId('network').addEventListener('change', async () => {
   await chrome.storage.local.set({ [NETWORK_KEY]: activeNetworkId });
   await loadLocks();
   renderVaults();
+  renderDrawerAddresses();
   void refreshBitcoinPrice({ force: true });
   if (currentLocks.length) refreshBalances();
 });
@@ -2384,12 +2385,15 @@ function drawerAddressState(lock) {
 
 function renderDrawerAddresses() {
   const list = byId('drawer-address-list');
-  const rows = allLocks.filter((lock) => drawerAddressFilter === 'all' || drawerAddressState(lock) === drawerAddressFilter);
+  const networkRows = allLocks.filter((lock) => lock.networkId === activeNetworkId);
+  const rows = networkRows.filter((lock) => drawerAddressFilter === 'all' || drawerAddressState(lock) === drawerAddressFilter);
   list.replaceChildren();
   if (!rows.length) {
     const empty = document.createElement('p');
     empty.className = 'drawer-description';
-    empty.textContent = drawerAddressFilter === 'all' ? 'No vault addresses yet.' : `No ${drawerAddressFilter} addresses.`;
+    empty.textContent = networkRows.length === 0
+      ? `No addresses on ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'} yet.`
+      : drawerAddressFilter === 'all' ? 'No addresses on this chain yet.' : `No ${drawerAddressFilter} addresses on this chain.`;
     list.append(empty);
     return;
   }
@@ -2408,9 +2412,25 @@ function renderDrawerAddresses() {
       copy.className = 'drawer-address-copy';
       copy.type = 'button';
       copy.setAttribute('aria-label', 'Copy address');
-      copy.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+      const copyIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+      const copiedIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+      let copyFeedbackTimer;
+      copy.innerHTML = copyIcon;
       copy.addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(lock.address); copy.setAttribute('aria-label', 'Address copied'); }
+        try {
+          await navigator.clipboard.writeText(lock.address);
+          clearTimeout(copyFeedbackTimer);
+          copy.classList.add('is-copied');
+          copy.setAttribute('aria-label', 'Address copied');
+          copy.title = 'Address copied';
+          copy.innerHTML = copiedIcon;
+          copyFeedbackTimer = setTimeout(() => {
+            copy.classList.remove('is-copied');
+            copy.setAttribute('aria-label', 'Copy address');
+            copy.removeAttribute('title');
+            copy.innerHTML = copyIcon;
+          }, 1400);
+        }
         catch { showBalanceStatus('Could not copy the address.'); }
       });
       top.append(copy);
