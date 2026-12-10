@@ -765,6 +765,7 @@ function renderHistory() {
       title.textContent = direction === 'sent' ? 'Sent' : 'Received';
       const when = document.createElement('span');
       when.textContent = `${tx.confirmed ? transactionTimeLabel(tx) : 'Just now'}${tx.confirmed ? '' : ' · Unconfirmed'}`;
+      when.title = when.textContent;
       content.append(title, when);
       const amountBox = document.createElement('span');
       amountBox.className = 'history-value';
@@ -788,6 +789,7 @@ function renderHistory() {
         const detailsButton = document.createElement('button');
         detailsButton.type = 'button';
         detailsButton.className = 'history-details-button';
+        detailsButton.title = when.textContent;
         detailsButton.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, unconfirmed. Open transaction details.`);
         detailsButton.append(content, amountBox);
         icon.classList.add('history-check-button');
@@ -819,7 +821,7 @@ async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
   if (icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>';
   const subtitle = row.querySelector('.history-content span');
   const previousSubtitle = subtitle?.textContent || '';
-  if (subtitle) subtitle.textContent = 'Checking confirmation…';
+  if (subtitle) setHistorySubtitle(row, 'Checking confirmation…');
   const networkId = tx.networkId || activeNetworkId;
   try {
     const status = await fetchJsonWithTimeout(
@@ -847,7 +849,7 @@ async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
       void wrap.offsetWidth;
       wrap.classList.add('shake');
       if (icon) icon.innerHTML = pendingIcon;
-      if (subtitle) subtitle.textContent = 'Still unconfirmed · checked just now';
+      if (subtitle) setHistorySubtitle(row, 'Still unconfirmed · checked just now');
       checkButton.setAttribute('aria-label', 'Still unconfirmed. Activate the clock icon to check again.');
       window.setTimeout(() => { if (!tx.confirmed) delete wrap.dataset.checkState; }, 1_200);
     }
@@ -857,16 +859,25 @@ async function checkTransactionConfirmation(tx, row, wrap, checkButton = row) {
     void wrap.offsetWidth;
     wrap.classList.add('shake');
     if (icon) icon.innerHTML = pendingIcon;
-    if (subtitle) subtitle.textContent = 'Could not check · select clock to retry';
+    if (subtitle) setHistorySubtitle(row, 'Could not check · select clock to retry');
     checkButton.setAttribute('aria-label', 'Could not check confirmation. Activate the clock icon to try again.');
     window.setTimeout(() => { if (!tx.confirmed) delete wrap.dataset.checkState; }, 1_200);
   } finally {
     checkButton.disabled = false;
     row.removeAttribute('aria-busy');
     if (tx.confirmed && icon) icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
-    if (subtitle && tx.confirmed) subtitle.textContent = transactionTimeLabel(tx) + ' · Confirmed';
-    else if (subtitle && !['waiting'].includes(wrap.dataset.checkState)) subtitle.textContent = previousSubtitle;
+    if (subtitle && tx.confirmed) setHistorySubtitle(row, transactionTimeLabel(tx) + ' · Confirmed');
+    else if (subtitle && !['waiting'].includes(wrap.dataset.checkState)) setHistorySubtitle(row, previousSubtitle);
   }
+}
+
+function setHistorySubtitle(row, text) {
+  const subtitle = row.querySelector('.history-content span');
+  if (!subtitle) return;
+  subtitle.textContent = text;
+  subtitle.title = text;
+  const detailsButton = row.querySelector('.history-details-button');
+  if (detailsButton) detailsButton.title = text;
 }
 
 async function showTransactionDetails(tx) {
