@@ -39,6 +39,12 @@ firefoxManifest.background = { scripts: ['src/worker.js'] };
 firefoxManifest.permissions = firefoxManifest.permissions.filter((permission) => permission !== 'sidePanel');
 delete firefoxManifest.side_panel;
 delete firefoxManifest.minimum_chrome_version;
+firefoxManifest.sidebar_action = {
+  default_title: 'Poqum Wallet',
+  default_panel: 'sidepanel.html',
+  default_icon: 'icons/pq-owl-mark-32.png',
+  open_at_install: false,
+};
 firefoxManifest.browser_specific_settings = {
   gecko: {
     id: 'poqum-wallet@nick-1979.github.io',
@@ -116,6 +122,7 @@ async function validateManifestFiles(packageDir) {
     manifest.background?.service_worker,
     ...(manifest.background?.scripts || []),
     manifest.side_panel?.default_path,
+    manifest.sidebar_action?.default_panel,
   ].filter(Boolean);
   for (const relativePath of referenced) {
     try {
