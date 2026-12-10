@@ -4,6 +4,8 @@ const NETWORK_KEY = 'pq-wallet-active-network-v1';
 const LEVEL_KEY = 'pq-wallet-default-pqsb-level-v1';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
 const SNAPSHOT_KEY = 'pq-wallet-network-snapshots-v1';
+const BTC_PRICE_CACHE_KEY = 'pq-wallet-btc-usd-cache-v1';
+const BTC_PRICE_CACHE_TTL_MS = 60_000;
 const SUPPORTED_LEVELS = [64, 72, 80, 87, 88, 95];
 const explorerBases = {
   mainnet: 'https://mempool.space/address/',
@@ -31,11 +33,24 @@ let storageWriteQueue = Promise.resolve();
 let balanceHidden = false;
 let balanceInSats = false;
 let sendStage = 'recipient';
+let recipientMode = 'entry';
+let recipientEditing = false;
+let applyingQrResult = false;
+let pendingQrAmountSats = null;
+let qrCameraStream = null;
+let qrScanSession = 0;
+let qrScanFrameId = 0;
+let qrScanMessageTimer = null;
+let qrCameraResumePromise = null;
 let sendFeeEstimateSats = 1_100;
+let sendFeeRate = 1;
 let sendFeeEstimateReady = false;
 let sendFeeEstimateRequestId = 0;
 let receiveCopyResetTimer = null;
 let refreshGeneration = 0;
+let btcUsdPrice = 0;
+let bitcoinPriceRequest = null;
+let activeTransactionDetails = null;
 let onboardingMnemonic = '';
 let attachingRecoveryPhrase = false;
 
@@ -56,6 +71,14 @@ function showSecurity(mode) {
 }
 
 function sendMessage(message) { return chrome.runtime.sendMessage(message); }
+byId('home').addEventListener('scroll', (event) => {
+  const progress = Math.min(1, event.currentTarget.scrollTop / 215);
+  const card = byId('balance-card');
+  card.style.opacity = String(Math.max(0, 1 - 1.4 * progress));
+  card.style.transform = `scale(${1 - 0.06 * progress})`;
+  const historyTitle = byId('history-title').closest('.section-title');
+  historyTitle.classList.toggle('is-pinned', historyTitle.getBoundingClientRect().top <= event.currentTarget.getBoundingClientRect().top + 1);
+}, { passive: true });
 function parseSats(value) {
   const text = String(value).trim();
   if (!/^\d+$/.test(text)) return null;
@@ -70,8 +93,218 @@ function setRecipientButtonState(hasAddress) {
   button.setAttribute('aria-label', hasAddress ? 'Clear address' : 'Paste address');
   button.title = hasAddress ? 'Clear address' : 'Paste address';
   button.innerHTML = hasAddress
-    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
-    : '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="4" width="12" height="16" rx="2"/><path d="M16 4V3a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h2"/></svg>';
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg><span>Clear</span>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="4" width="12" height="16" rx="2"/><path d="M16 4V3a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h2"/></svg><span>Paste</span>';
+}
+function isRecipientAddressValid(address, networkId = activeNetworkId) {
+  const prefix = networkId === 'mainnet' ? /^(bc1|[13])/i : /^(tb1|[mn2])/i;
+  return prefix.test(address) && address.length >= 26 && address.length <= 90;
+}
+function renderRecipientAddressCard(address) {
+  const groups = byId('recipient-address-groups');
+  groups.replaceChildren();
+  for (let index = 0; index < address.length; index += 4) {
+    const group = document.createElement('span');
+    group.textContent = address.slice(index, index + 4);
+    if (index === 0) group.classList.add('address-edge');
+    if (index + 4 >= address.length) group.classList.add('address-edge');
+    groups.append(group);
+  }
+  byId('recipient-valid-network').textContent = `Valid ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'} SegWit address`;
+}
+function renderRecipientEntry() {
+  const address = byId('destination').value.trim();
+  const valid = isRecipientAddressValid(address);
+  const showVerified = valid && !recipientEditing;
+  const input = document.querySelector('.send-recipient-input');
+  const validation = byId('destination-validation');
+  input.hidden = showVerified;
+  byId('recipient-valid-card').hidden = !showVerified;
+  byId('recipient-warning').hidden = !showVerified;
+  byId('one-deposit-note').hidden = showVerified;
+  if (showVerified) {
+    validation.hidden = true;
+    validation.replaceChildren();
+    renderRecipientAddressCard(address);
+  } else if (address) {
+    validation.textContent = valid
+      ? `Valid ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'} SegWit address.`
+      : `Enter a ${activeNetworkId === 'mainnet' ? 'bc1…, 1…, or 3…' : 'tb1…'} address for ${networkNames[activeNetworkId]}.`;
+    validation.className = `address-validation ${valid ? 'valid' : 'invalid'}`;
+    validation.hidden = false;
+  } else {
+    validation.replaceChildren();
+    validation.className = 'address-validation';
+    validation.hidden = true;
+  }
+  byId('continue-recipient').disabled = !valid || !currentSpend || !currentSpend.sourceCanCover;
+}
+function parseBitcoinPaymentCode(rawValue) {
+  const raw = String(rawValue || '').trim();
+  if (!/^bitcoin:/i.test(raw)) return { address: raw, amountSats: null };
+  const [encodedAddress, ...queryParts] = raw.slice(raw.indexOf(':') + 1).replace(/^\/\//, '').split('?');
+  const address = decodeURIComponent(encodedAddress).trim();
+  const parameters = new URLSearchParams(queryParts.join('?'));
+  for (const key of parameters.keys()) {
+    if (key.toLowerCase().startsWith('req-') && !['req-network'].includes(key.toLowerCase())) {
+      throw new Error('This Bitcoin payment link has a required option PQ Wallet does not support.');
+    }
+  }
+  let amountSats = null;
+  const amount = parameters.get('amount');
+  if (amount !== null) {
+    if (!/^\d+(?:\.\d{1,8})?$/.test(amount)) throw new Error('This QR code contains an invalid Bitcoin amount.');
+    const [whole, fraction = ''] = amount.split('.');
+    amountSats = Number(BigInt(whole) * 100_000_000n + BigInt(fraction.padEnd(8, '0')));
+    if (!Number.isSafeInteger(amountSats) || amountSats <= 0 || amountSats > 2_100_000_000_000_000) {
+      throw new Error('This QR code contains an invalid Bitcoin amount.');
+    }
+  }
+  return { address, amountSats };
+}
+function stopQrCamera() {
+  qrScanSession += 1;
+  if (qrScanFrameId) cancelAnimationFrame(qrScanFrameId);
+  qrScanFrameId = 0;
+  clearTimeout(qrScanMessageTimer);
+  qrScanMessageTimer = null;
+  if (qrCameraStream) {
+    for (const track of qrCameraStream.getTracks()) track.stop();
+    qrCameraStream = null;
+  }
+  const video = byId('qr-camera-preview');
+  if (video) video.srcObject = null;
+}
+function exitQrScan() {
+  stopQrCamera();
+  recipientMode = 'entry';
+  byId('qr-camera-error').hidden = true;
+  byId('qr-scan-message').textContent = 'Looking for a QR code…';
+  setStage('recipient');
+}
+function showQrScanMessage(message) {
+  const label = byId('qr-scan-message');
+  label.textContent = message;
+  clearTimeout(qrScanMessageTimer);
+  qrScanMessageTimer = setTimeout(() => {
+    if (recipientMode === 'scanning') label.textContent = 'Looking for a QR code…';
+  }, 2_500);
+}
+async function startQrCamera() {
+  if (recipientMode !== 'permission') return;
+  const allowButton = byId('allow-camera-access');
+  allowButton.disabled = true;
+  byId('qr-camera-error').hidden = true;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access is not available here. Paste the recipient address instead.');
+    if (typeof BarcodeDetector !== 'function') throw new Error('QR scanning is not supported by this browser. Paste the recipient address instead.');
+    const detector = new BarcodeDetector({ formats: ['qr_code'] });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    if (recipientMode !== 'permission') {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    qrCameraStream = stream;
+    const video = byId('qr-camera-preview');
+    video.srcObject = stream;
+    recipientMode = 'scanning';
+    setStage('recipient');
+    try {
+      await video.play();
+    } catch {
+      throw new Error('Camera access was granted, but the preview could not start. Close other apps using the camera and try again.');
+    }
+    const session = qrScanSession;
+    const scanFrame = async () => {
+      if (session !== qrScanSession || recipientMode !== 'scanning' || !qrCameraStream) return;
+      try {
+        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+          const [code] = await detector.detect(video);
+          if (code?.rawValue) {
+            let payment;
+            try {
+              payment = parseBitcoinPaymentCode(code.rawValue);
+              if (!isRecipientAddressValid(payment.address)) throw new Error(`This QR code is not a ${networkNames[activeNetworkId]} address.`);
+            } catch (error) {
+              showQrScanMessage(error instanceof Error ? error.message : 'This QR code is not a Bitcoin address.');
+              qrScanFrameId = requestAnimationFrame(() => { void scanFrame(); });
+              return;
+            }
+            stopQrCamera();
+            recipientMode = 'entry';
+            recipientEditing = false;
+            pendingQrAmountSats = payment.amountSats;
+            applyingQrResult = true;
+            byId('destination').value = payment.address;
+            byId('destination').dispatchEvent(new Event('input', { bubbles: true }));
+            applyingQrResult = false;
+            setStage('recipient');
+            return;
+          }
+        }
+      } catch {
+        stopQrCamera();
+        recipientMode = 'permission';
+        setStage('recipient');
+        byId('qr-camera-error').textContent = 'Camera scanning stopped. Allow camera access and try again.';
+        byId('qr-camera-error').hidden = false;
+        return;
+      }
+      qrScanFrameId = requestAnimationFrame(() => { void scanFrame(); });
+    };
+    qrScanFrameId = requestAnimationFrame(() => { void scanFrame(); });
+  } catch (error) {
+    if (!['permission', 'scanning'].includes(recipientMode)) return;
+    if (recipientMode === 'scanning') {
+      stopQrCamera();
+      recipientMode = 'permission';
+      setStage('recipient');
+    }
+    const message = error?.name === 'NotAllowedError'
+      ? 'Camera access was denied. Allow camera access in Chrome, then try again.'
+      : error?.name === 'NotFoundError'
+        ? 'No camera was found. Paste the recipient address instead.'
+        : error instanceof Error ? error.message : 'Could not open the camera. Paste the recipient address instead.';
+    byId('qr-camera-error').textContent = message;
+    byId('qr-camera-error').hidden = false;
+  } finally {
+    allowButton.disabled = false;
+  }
+}
+async function requestQrCameraAccess() {
+  if (recipientMode !== 'permission') return;
+  byId('qr-camera-error').hidden = true;
+  let permissionState = 'unknown';
+  try {
+    permissionState = (await navigator.permissions.query({ name: 'camera' })).state;
+  } catch {}
+  if (permissionState === 'granted') {
+    await startQrCamera();
+    return;
+  }
+  try {
+    await chrome.storage.local.set({ 'pq-wallet-camera-permission-pending': true });
+    await chrome.tabs.create({ url: chrome.runtime.getURL('camera-permission.html'), active: true });
+  } catch (error) {
+    await chrome.storage.local.remove('pq-wallet-camera-permission-pending');
+    byId('qr-camera-error').textContent = error instanceof Error ? error.message : 'Could not open Chrome camera permissions.';
+    byId('qr-camera-error').hidden = false;
+  }
+}
+async function resumeQrCameraAfterPermission() {
+  if (qrCameraResumePromise) return qrCameraResumePromise;
+  qrCameraResumePromise = (async () => {
+    const key = 'pq-wallet-camera-permission-ready';
+    const { [key]: cameraPermissionReady } = await chrome.storage.local.get(key);
+    if (!cameraPermissionReady) return;
+    await chrome.storage.local.remove([key, 'pq-wallet-camera-permission-pending']);
+    if (byId('send-view').hidden || sendStage !== 'recipient') openSend();
+    recipientMode = 'permission';
+    setStage('recipient');
+    void startQrCamera();
+  })();
+  try { await qrCameraResumePromise; }
+  finally { qrCameraResumePromise = null; }
 }
 function renderReceiveCopyButton(copied = false) {
   const button = byId('copy-receive');
@@ -123,36 +356,26 @@ function setRefreshIndicator(state) {
 }
 function setSendStatus(message, success = false, warning = false) {
   const inSearch = sendStage === 'search';
-  if (sendStage === 'signed' && success) {
-    byId('signed-description').textContent = message;
-    return;
-  }
   if (sendStage === 'broadcast' && success) {
     byId('sent-description').textContent = message;
     return;
   }
-  const status = byId(inSearch ? 'send-status' : 'send-error');
-  if (status.id === 'send-error') {
-    byId('send-error-text').textContent = message;
-    let warningIcon = byId('send-warning-icon');
-    if (!warningIcon) {
-      warningIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      warningIcon.id = 'send-warning-icon';
-      warningIcon.setAttribute('viewBox', '0 0 24 24');
-      warningIcon.setAttribute('aria-hidden', 'true');
-      warningIcon.innerHTML = '<path d="M10.3 3.9 1.8 19a1.8 1.8 0 0 0 1.6 2.7h17.2a1.8 1.8 0 0 0 1.6-2.7l-8.5-15.1a1.9 1.9 0 0 0-3.4 0Z"/><path d="M12 9v5m0 3h.01"/>';
-      status.prepend(warningIcon);
-    }
-    warningIcon.hidden = !warning;
-  } else {
-    status.textContent = message;
-    status.className = 'signing-tries';
+  if (inSearch) {
+    const searchMessage = byId('signing-status-message');
+    if (searchMessage) searchMessage.textContent = message || 'Searching PQSB transaction values. Keep this window open.';
+    return;
   }
-  if (!inSearch) status.className = `flow-status${success ? ' ok' : ''}${warning ? ' warning' : ''}`;
+  const status = byId('send-error');
+  const warningIcon = byId('send-warning-icon');
+  byId('send-error-text').textContent = message;
+  warningIcon.hidden = !warning;
+  status.hidden = !message;
+  status.className = `flow-status${success ? ' ok' : ''}${warning ? ' warning' : ''}`;
 }
 function renderTryCounter(value) {
   const display = byId('tries-display');
   const accessible = byId('tries-accessible');
+  if (!display) return;
   const currentValue = Math.max(0, Math.floor(Number(value) || 0));
   const formatted = currentValue.toLocaleString('en-US');
   const oldValue = Math.max(0, Math.floor(Number(display.dataset.value || 0)));
@@ -190,13 +413,105 @@ function renderTryCounter(value) {
     digitIndex += 1;
   }
   display.dataset.value = String(currentValue);
-  accessible.textContent = `${formatted} tries…`;
+  if (accessible) accessible.textContent = `${formatted} tries…`;
 }
 function coinUnit(networkId = activeNetworkId) { return networkId === 'mainnet' ? 'BTC' : 'tBTC'; }
 function compactAddress(address) { return address.length > 30 ? `${address.slice(0, 13)}…${address.slice(-10)}` : address; }
 function displayAddress(address) { return address.length > 24 ? `${address.slice(0, 10)}…${address.slice(-8)}` : address; }
 function isConfirmedStatus(status) { return status?.confirmed === true || Number(status?.block_height) > 0; }
 function transactionSortTime(tx) { return tx.confirmed ? Number(tx.blockTime || 0) * 1_000 : Number(tx.firstSeen || 0); }
+function transactionDateLabel(tx) {
+  const timestamp = transactionSortTime(tx);
+  if (!timestamp) return 'Earlier';
+  const date = new Date(timestamp);
+  const today = new Date();
+  const startOfDay = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const dayDiff = Math.round((startOfDay(today) - startOfDay(date)) / 86_400_000);
+  if (dayDiff === 0) return 'Today';
+  if (dayDiff === 1) return 'Yesterday';
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+function transactionTimeLabel(tx) {
+  const timestamp = transactionSortTime(tx);
+  if (!timestamp) return 'Time unavailable';
+  return new Date(timestamp).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+function usdForSats(amountSats, networkId = activeNetworkId) {
+  if (networkId !== 'mainnet') return '≈ $0.00';
+  if (!Number.isFinite(btcUsdPrice) || btcUsdPrice <= 0) return '';
+  return `≈ $${((Number(amountSats || 0) / 100_000_000) * btcUsdPrice).toFixed(2)}`;
+}
+async function loadCachedBitcoinPrice() {
+  const stored = await chrome.storage.local.get(BTC_PRICE_CACHE_KEY);
+  const cached = stored[BTC_PRICE_CACHE_KEY];
+  if (Number.isFinite(Number(cached?.price)) && Number(cached.price) > 0
+    && Date.now() - Number(cached.fetchedAt || 0) < BTC_PRICE_CACHE_TTL_MS) {
+    btcUsdPrice = Number(cached.price);
+    renderHistory();
+    renderBalance();
+    if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
+  } else {
+    btcUsdPrice = 0;
+    renderHistory();
+    renderBalance();
+  }
+  return cached;
+}
+async function refreshBitcoinPrice({ force = false } = {}) {
+  if (bitcoinPriceRequest) return bitcoinPriceRequest;
+  bitcoinPriceRequest = (async () => {
+    const stored = await chrome.storage.local.get(BTC_PRICE_CACHE_KEY);
+    const cached = stored[BTC_PRICE_CACHE_KEY];
+    const cachedAt = Number(cached?.fetchedAt || 0);
+    if (!force && Number.isFinite(Number(cached?.price)) && Number(cached.price) > 0
+      && Date.now() - cachedAt < BTC_PRICE_CACHE_TTL_MS) {
+      btcUsdPrice = Number(cached.price);
+      renderHistory();
+      renderBalance();
+      if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
+      return btcUsdPrice;
+    }
+    try {
+      const priceData = await fetchJsonWithTimeout(
+        'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd',
+        8_000,
+        'Bitcoin price',
+      );
+      const price = Number(priceData?.bitcoin?.usd);
+      if (!Number.isFinite(price) || price <= 0) throw new Error('CoinGecko returned an invalid Bitcoin price.');
+      btcUsdPrice = price;
+      await chrome.storage.local.set({
+        [BTC_PRICE_CACHE_KEY]: { price, fetchedAt: Date.now() },
+      });
+      renderHistory();
+      renderBalance();
+      if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
+      return price;
+    } catch {
+      if (Number.isFinite(Number(cached?.price)) && Number(cached.price) > 0
+        && Date.now() - cachedAt < BTC_PRICE_CACHE_TTL_MS) {
+        btcUsdPrice = Number(cached.price);
+        renderHistory();
+        renderBalance();
+        if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
+        return btcUsdPrice;
+      }
+      btcUsdPrice = 0;
+      renderHistory();
+      renderBalance();
+      if (activeTransactionDetails) renderTransactionDetails(activeTransactionDetails);
+      return 0;
+    }
+  })();
+  try { return await bitcoinPriceRequest; }
+  finally { bitcoinPriceRequest = null; }
+}
+function historyDirection(tx) {
+  if (tx?.direction === 'sent' || tx?.direction === 'received') return tx.direction;
+  if (tx?.direction === 'moved') return null;
+  const netSats = Number(tx?.netSats || 0);
+  return netSats < 0 ? 'sent' : netSats > 0 ? 'received' : null;
+}
 function availableReceiveLock(locks) {
   return locks.find((lock) => !lock.spentBy && !lock.lock?.spent_by
     && Number(lock.balance?.confirmed || 0) + Number(lock.balance?.unconfirmed || 0) === 0);
@@ -235,6 +550,9 @@ function renderBalance() {
   byId('total-balance').textContent = balanceHidden
     ? '••••••••'
     : balanceInSats ? Number(total).toLocaleString() : (total / 100_000_000).toFixed(8);
+  const balanceUsd = byId('total-balance-usd');
+  balanceUsd.textContent = balanceHidden ? '••••' : usdForSats(total) ? `${usdForSats(total)} USD` : '';
+  balanceUsd.hidden = !balanceUsd.textContent;
   byId('coin-unit').textContent = balanceInSats ? 'sats' : coinUnit();
   byId('coin-unit').setAttribute('aria-label', balanceInSats ? 'Show balance in BTC' : 'Show balance in satoshis');
   byId('pending-total').textContent = balanceHidden ? '•••••• sats' : sats(pending);
@@ -259,8 +577,9 @@ function renderHistory() {
   const list = byId('history-list');
   list.replaceChildren();
   const pendingBalance = currentLocks.reduce((sum, lock) => sum + Number(lock.balance?.unconfirmed || 0), 0);
-  const hasPendingReceive = activity.some((tx) => !tx.confirmed && tx.direction === 'received');
-  byId('history-empty').hidden = activity.length > 0 || pendingBalance !== 0;
+  const visibleActivity = activity.filter((tx) => historyDirection(tx));
+  const hasPendingReceive = visibleActivity.some((tx) => !tx.confirmed && historyDirection(tx) === 'received');
+  byId('history-empty').hidden = visibleActivity.length > 0 || pendingBalance !== 0;
   if (pendingBalance !== 0 && !hasPendingReceive) {
     const item = document.createElement('article');
     const direction = pendingBalance > 0 ? 'received' : 'sent';
@@ -295,54 +614,132 @@ function renderHistory() {
     item.append(icon, content, amountBox);
     list.append(item);
   }
-  for (const tx of activity.slice(0, 10)) {
-    const direction = tx.direction || (Number(tx.netSats) < 0 ? 'sent' : 'received');
-    const amountSats = Number.isSafeInteger(tx.amountSats) ? tx.amountSats : Math.abs(Number(tx.netSats || 0));
-    const item = document.createElement('article');
-    item.className = `history-item ${direction}${tx.confirmed ? ' confirmed' : ''}`;
-    const icon = document.createElement('div');
-    icon.className = 'history-icon';
-    icon.innerHTML = direction === 'sent'
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>'
-      : direction === 'moved'
-        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3"/><path d="M18 7a7 7 0 0 1 1 9M6 17a7 7 0 0 1-1-9"/></svg>'
-        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M16 17H7V8"/></svg>';
-    const content = document.createElement('div');
-    content.className = 'history-content';
-    const title = document.createElement('strong');
-    title.textContent = direction === 'sent' ? 'Sent' : direction === 'moved' ? 'Moved between vaults' : 'Received';
-    const link = document.createElement('a');
-    link.href = `${explorerTxBases[activeNetworkId]}${encodeURIComponent(tx.txid)}`;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = compactAddress(tx.txid);
-    content.append(title, link);
-    const amountBox = document.createElement('div');
-    amountBox.className = 'history-value';
-    const amount = document.createElement('span');
-    amount.className = 'history-amount';
-    amount.textContent = balanceHidden
-      ? '•••••• sats'
-      : `${direction === 'received' ? '+' : direction === 'sent' ? '−' : ''}${sats(amountSats)}`;
-    const state = document.createElement('span');
-    state.className = 'history-state';
-    if (tx.confirmed) {
-      state.textContent = new Date(tx.blockTime * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    } else {
-      state.classList.add('pending');
-      state.setAttribute('aria-label', 'Unconfirmed');
-      const clock = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      clock.setAttribute('viewBox', '0 0 24 24');
-      clock.setAttribute('aria-hidden', 'true');
-      clock.innerHTML = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
-      const label = document.createElement('span');
-      label.textContent = 'Unconfirmed';
-      state.append(clock, label);
-    }
-    amountBox.append(amount, state);
-    item.append(icon, content, amountBox);
-    list.append(item);
+  const groups = new Map();
+  for (const tx of visibleActivity.slice(0, 10)) {
+    const label = transactionDateLabel(tx);
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(tx);
   }
+  for (const [label, transactions] of groups) {
+    const group = document.createElement('section');
+    group.className = 'history-group';
+    const heading = document.createElement('h3');
+    heading.className = 'history-group-label';
+    heading.textContent = label;
+    group.append(heading);
+    for (const tx of transactions) {
+      const direction = historyDirection(tx);
+      const amountSats = Number.isSafeInteger(tx.amountSats) ? tx.amountSats : Math.abs(Number(tx.netSats || 0));
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = `history-item ${direction}${tx.confirmed ? ' confirmed' : ' pending'}`;
+      item.setAttribute('aria-label', `${direction === 'sent' ? 'Sent' : 'Received'} ${balanceHidden ? 'hidden amount' : sats(amountSats)}, ${tx.confirmed ? 'confirmed' : 'unconfirmed'}. Open transaction details.`);
+      const icon = document.createElement('span');
+      icon.className = 'history-icon';
+      icon.innerHTML = !tx.confirmed
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
+        : direction === 'sent'
+          ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>'
+          : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M16 17H7V8"/></svg>';
+      const content = document.createElement('span');
+      content.className = 'history-content';
+      const title = document.createElement('strong');
+      title.textContent = direction === 'sent' ? 'Sent' : 'Received';
+      const when = document.createElement('span');
+      when.textContent = `${tx.confirmed ? transactionTimeLabel(tx) : 'Just now'}${tx.confirmed ? '' : ' · Unconfirmed'}`;
+      content.append(title, when);
+      const amountBox = document.createElement('span');
+      amountBox.className = 'history-value';
+      const amount = document.createElement('span');
+      amount.className = 'history-amount';
+      amount.textContent = balanceHidden
+        ? '•••••• sats'
+        : `${direction === 'received' ? '+' : '−'}${sats(amountSats)}`;
+      const usd = document.createElement('span');
+      usd.className = 'history-usd';
+      usd.textContent = balanceHidden ? '••••' : usdForSats(amountSats);
+      usd.hidden = !usd.textContent;
+      amountBox.append(amount, usd);
+      item.append(icon, content, amountBox);
+      item.addEventListener('click', () => { void showTransactionDetails(tx); });
+      group.append(item);
+    }
+    list.append(group);
+  }
+}
+
+async function showTransactionDetails(tx) {
+  activeTransactionDetails = tx;
+  byId('transaction-detail-copy-status').textContent = '';
+  byId('transaction-detail-copy').setAttribute('aria-label', 'Copy transaction ID');
+  renderTransactionDetails(tx);
+  const dialog = byId('transaction-dialog');
+  if (!dialog.open) {
+    dialog.showModal();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (dialog.open) dialog.classList.add('is-visible');
+    }));
+  }
+  const networkId = tx.networkId || activeNetworkId;
+  try {
+    const details = await fetchJsonWithTimeout(
+      `${apiBases[networkId]}/tx/${encodeURIComponent(tx.txid)}`,
+      8_000,
+      'transaction details',
+    );
+    if (activeTransactionDetails !== tx) return;
+    if (Number.isSafeInteger(Number(details?.fee))) tx.feeSats = Number(details.fee);
+    if (details?.status) {
+      tx.confirmed = isConfirmedStatus(details.status);
+      tx.blockTime = Number(details.status.block_time || tx.blockTime || 0);
+      tx.blockHeight = Number(details.status.block_height || tx.blockHeight || 0);
+    }
+    if (tx.confirmed && tx.blockHeight) {
+      try {
+        const tip = Number(await fetchJsonWithTimeout(`${apiBases[networkId]}/blocks/tip/height`, 5_000, 'block height'));
+        if (Number.isSafeInteger(tip) && tip >= tx.blockHeight) tx.confirmations = tip - tx.blockHeight + 1;
+      } catch {}
+    }
+    renderTransactionDetails(tx);
+    const stored = await chrome.storage.local.get(HISTORY_KEY);
+    const byNetwork = stored[HISTORY_KEY] && typeof stored[HISTORY_KEY] === 'object' ? stored[HISTORY_KEY] : {};
+    byNetwork[networkId] = (Array.isArray(byNetwork[networkId]) ? byNetwork[networkId] : []).map((entry) => entry.txid === tx.txid
+      ? { ...entry, feeSats: tx.feeSats, blockHeight: tx.blockHeight, confirmations: tx.confirmations }
+      : entry);
+    await chrome.storage.local.set({ [HISTORY_KEY]: byNetwork });
+  } catch {
+    // Keep the transaction sheet usable with cached history when details are unavailable.
+  }
+}
+
+function renderTransactionDetails(tx) {
+  const direction = historyDirection(tx);
+  const amountSats = Number.isSafeInteger(tx.amountSats) ? tx.amountSats : Math.abs(Number(tx.netSats || 0));
+  const sign = direction === 'received' ? '+' : '−';
+  const icon = byId('transaction-detail-icon');
+  icon.className = `history-icon ${direction}`;
+  icon.innerHTML = direction === 'sent'
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M16 17H7V8"/></svg>';
+  byId('transaction-detail-title').textContent = direction === 'sent' ? 'Sent' : 'Received';
+  const pill = byId('transaction-detail-pill');
+  pill.classList.toggle('pending', !tx.confirmed);
+  pill.querySelector('span').textContent = tx.confirmed ? 'Confirmed' : 'Unconfirmed';
+  byId('transaction-detail-btc').textContent = balanceHidden ? '••••••••' : `${sign}${(amountSats / 100_000_000).toFixed(8)}`;
+  byId('transaction-detail-btc').style.color = direction === 'sent' ? '#fb7185' : '#38bdf8';
+  byId('transaction-detail-unit').textContent = coinUnit(tx.networkId || activeNetworkId);
+  byId('transaction-detail-usd').textContent = balanceHidden ? '••••' : usdForSats(amountSats) ? `${usdForSats(amountSats)} USD` : '';
+  byId('transaction-detail-usd').hidden = !byId('transaction-detail-usd').textContent;
+  byId('transaction-detail-status').textContent = tx.confirmed ? (tx.confirmations ? `${tx.confirmations} confirmations` : 'Confirmed') : 'Waiting for a block';
+  byId('transaction-detail-status-sub').textContent = tx.confirmed && tx.blockHeight ? `Block ${Number(tx.blockHeight).toLocaleString()}` : tx.confirmed ? '' : 'No confirmations yet';
+  byId('transaction-detail-date-label').textContent = tx.confirmed ? 'Date' : 'First seen';
+  byId('transaction-detail-date').textContent = `${new Date(transactionSortTime(tx) || Date.now()).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  const fee = Number(tx.feeSats);
+  byId('transaction-detail-fee').textContent = balanceHidden ? '•••• sats' : Number.isSafeInteger(fee) && fee >= 0 ? sats(fee) : 'Unavailable';
+  byId('transaction-detail-fee-usd').textContent = !balanceHidden && Number.isSafeInteger(fee) && fee >= 0 ? usdForSats(fee) : '';
+  byId('transaction-detail-txid').textContent = compactAddress(tx.txid);
+  byId('transaction-detail-txid').title = tx.txid;
+  byId('transaction-detail-explorer').href = `${explorerTxBases[tx.networkId || activeNetworkId]}${encodeURIComponent(tx.txid)}`;
 }
 
 function renderVaults() {
@@ -371,6 +768,7 @@ async function refreshBalances() {
   const historyNetworkId = activeNetworkId;
   const requestId = ++refreshGeneration;
   setRefreshIndicator('refreshing');
+  void refreshBitcoinPrice({ force: true });
   try {
     const lockResult = await sendMessage({ type: 'pqsb:get-locks' });
     if (!lockResult?.ok) throw new Error(lockResult?.error || 'Could not unlock vault records.');
@@ -431,41 +829,103 @@ async function refreshBalances() {
       const previousHistory = [...new Map([
         ...(Array.isArray(storedHistory) ? storedHistory : []),
         ...(Array.isArray(snapshotHistory) ? snapshotHistory : []),
-      ].filter((tx) => tx?.txid).map((tx) => [tx.txid, tx])).values()];
+      ].filter((tx) => tx?.txid && historyDirection(tx)).map((tx) => [`${tx.txid}:${historyDirection(tx)}`, tx])).values()];
       const previousByTxid = new Map(previousHistory.map((tx) => [tx.txid, tx]));
+      const previousSentByTxid = new Map(previousHistory
+        .filter((tx) => historyDirection(tx) === 'sent')
+        .map((tx) => [tx.txid, tx]));
       const byTxid = new Map();
-      const ownedAddresses = new Set(lockList.filter((lock) => lock.networkId === historyNetworkId).map((lock) => lock.address));
+      const networkLocks = lockList.filter((lock) => lock.networkId === historyNetworkId);
+      const ownedAddresses = new Set(networkLocks.map((lock) => lock.address));
+      const ownedLocksByAddress = new Map(networkLocks.map((lock) => [lock.address, lock]));
       for (const result of relevantResults) {
-        const { lock, txs } = result.value;
+        const { txs } = result.value;
         for (const tx of Array.isArray(txs) ? txs : []) {
-          const entry = byTxid.get(tx.txid) || {
-            txid: tx.txid, receivedSats: 0, spentSats: 0,
-            externalOutputSats: (tx.vout || []).reduce((sum, output) => sum + (!ownedAddresses.has(output.scriptpubkey_address) ? Number(output.value || 0) : 0), 0),
-            confirmed: isConfirmedStatus(tx.status), blockTime: Number(tx.status?.block_time || 0),
+          if (byTxid.has(tx.txid)) continue;
+          const walletInputSats = (tx.vin || []).reduce((sum, input) => sum
+            + (ownedAddresses.has(input.prevout?.scriptpubkey_address) ? Number(input.prevout?.value || 0) : 0), 0);
+          const walletOutputSats = (tx.vout || []).reduce((sum, output) => sum
+            + (ownedAddresses.has(output.scriptpubkey_address) ? Number(output.value || 0) : 0), 0);
+          const externalOutputSats = (tx.vout || []).reduce((sum, output) => sum
+            + (!ownedAddresses.has(output.scriptpubkey_address) ? Number(output.value || 0) : 0), 0);
+          const entry = {
+            txid: tx.txid,
+            walletInputSats,
+            walletOutputSats,
+            externalOutputSats,
+            feeSats: Number.isSafeInteger(Number(tx.fee)) ? Number(tx.fee) : null,
+            confirmed: isConfirmedStatus(tx.status),
+            blockTime: Number(tx.status?.block_time || 0),
+            blockHeight: Number(tx.status?.block_height || 0),
           };
           if (isConfirmedStatus(tx.status)) {
             entry.confirmed = true;
             entry.blockTime = Math.max(entry.blockTime, Number(tx.status?.block_time || 0));
           }
-          const received = (tx.vout || []).reduce((sum, output) => sum + (output.scriptpubkey_address === lock.address ? Number(output.value || 0) : 0), 0);
-          const spent = (tx.vin || []).reduce((sum, input) => sum + (input.prevout?.scriptpubkey_address === lock.address ? Number(input.prevout.value || 0) : 0), 0);
-          entry.receivedSats += received;
-          entry.spentSats += spent;
           byTxid.set(tx.txid, entry);
         }
       }
-      const freshActivity = [...byTxid.values()].map((tx) => ({
-        txid: tx.txid,
-        direction: tx.spentSats > 0 ? tx.externalOutputSats > 0 ? 'sent' : 'moved' : 'received',
-        amountSats: tx.spentSats > 0 && tx.externalOutputSats > 0 ? tx.externalOutputSats : tx.receivedSats,
-        netSats: tx.receivedSats - tx.spentSats,
-        confirmed: tx.confirmed,
-        blockTime: tx.blockTime,
-        firstSeen: previousByTxid.get(tx.txid)?.firstSeen || (tx.confirmed ? 0 : Date.now()),
-      })).filter((tx) => tx.txid && Number.isSafeInteger(tx.amountSats));
-      const mergedHistory = new Map(freshActivity.map((tx) => [tx.txid, tx]));
+      const freshActivity = [...byTxid.values()].flatMap((tx) => {
+        const previousSent = previousSentByTxid.get(tx.txid);
+        const common = {
+          txid: tx.txid,
+          networkId: historyNetworkId,
+          confirmed: tx.confirmed,
+          blockTime: tx.blockTime,
+          blockHeight: tx.blockHeight || 0,
+          feeSats: tx.feeSats,
+          firstSeen: previousByTxid.get(tx.txid)?.firstSeen || (tx.confirmed ? 0 : Date.now()),
+        };
+        if (tx.walletInputSats > 0 && tx.walletOutputSats > 0 && tx.externalOutputSats === 0) {
+          const savedAmount = Number(previousSent?.amountSats);
+          const savedDestination = previousSent?.destination;
+          let transferSats = Number.isSafeInteger(savedAmount)
+            && savedAmount > 0
+            && savedAmount < tx.walletInputSats
+            && ownedAddresses.has(savedDestination)
+            ? savedAmount
+            : 0;
+
+          // Older history entries did not retain the intended self-recipient.
+          // A newly created change vault is labeled explicitly, so it can be
+          // excluded when its creation time is close to this transaction.
+          if (!transferSats) {
+            const txTime = Number(tx.blockTime || 0) * 1_000 || Number(previousSent?.firstSeen || 0);
+            const changeOutputs = (tx.vout || []).filter((output) => {
+              const lock = ownedLocksByAddress.get(output.scriptpubkey_address);
+              if (!lock || !/^Change vault\b/i.test(String(lock.label || ''))) return false;
+              const createdAt = Date.parse(lock.createdAt || '');
+              return txTime > 0 && Number.isFinite(createdAt) && Math.abs(createdAt - txTime) <= 30 * 60 * 1_000;
+            });
+            if (changeOutputs.length === 1) {
+              const changeSats = Number(changeOutputs[0].value || 0);
+              const inferredAmount = tx.walletOutputSats - changeSats;
+              if (Number.isSafeInteger(inferredAmount) && inferredAmount > 0 && inferredAmount < tx.walletInputSats) {
+                transferSats = inferredAmount;
+              }
+            }
+          }
+
+          // If this wallet cannot identify the intended self-recipient, avoid
+          // displaying input totals as the amount the user chose to send.
+          if (!transferSats) return [];
+          return [
+            { ...common, direction: 'sent', amountSats: transferSats, netSats: -transferSats },
+            { ...common, direction: 'received', amountSats: transferSats, netSats: transferSats },
+          ];
+        }
+        if (tx.walletInputSats > 0 && tx.externalOutputSats > 0) {
+          return [{ ...common, direction: 'sent', amountSats: tx.externalOutputSats, netSats: tx.walletOutputSats - tx.walletInputSats }];
+        }
+        if (tx.walletOutputSats > 0) {
+          return [{ ...common, direction: 'received', amountSats: tx.walletOutputSats, netSats: tx.walletOutputSats }];
+        }
+        return [];
+      }).filter((tx) => Number.isSafeInteger(tx.amountSats) && tx.amountSats > 0);
+      const historyKey = (tx) => `${tx.txid}:${historyDirection(tx)}`;
+      const mergedHistory = new Map(freshActivity.map((tx) => [historyKey(tx), tx]));
       for (const tx of Array.isArray(previousHistory) ? previousHistory : []) {
-        if (!mergedHistory.has(tx.txid)) mergedHistory.set(tx.txid, {
+        if (!mergedHistory.has(historyKey(tx))) mergedHistory.set(historyKey(tx), {
           ...tx,
           firstSeen: tx.firstSeen || (tx.confirmed ? 0 : Date.now()),
         });
@@ -583,77 +1043,203 @@ function openCreate() {
 }
 
 function setStage(stage) {
-  sendStage = stage;
-  if (stage === 'signed' && byId('send-error').classList.contains('warning')) {
-    byId('send-error-text').textContent = '';
-    byId('send-warning-icon').hidden = true;
-    byId('send-error').className = 'flow-status';
+  if (stage !== 'recipient' && recipientMode === 'scanning') {
+    stopQrCamera();
+    recipientMode = 'entry';
   }
-  const steps = { recipient: 1, amount: 2, review: 3, search: 4, signed: 4, broadcast: 4 };
+  sendStage = stage;
+  const steps = { recipient: 1, amount: 2, review: 3, search: 4, submitting: 4, broadcast: 4 };
   const step = steps[stage] || 1;
-  byId('send-step-label').textContent = stage === 'broadcast' ? 'Complete' : `Step ${step} of 4`;
   byId('send-view').dataset.step = String(step);
   byId('send-view').dataset.stage = stage;
-  byId('send-back').hidden = stage === 'search' || stage === 'broadcast';
+  byId('signing-progress').setAttribute('aria-label', stage === 'submitting' ? 'Submitting Bitcoin transaction' : 'Finding a valid PQSB spend');
+  byId('send-back').hidden = ['search', 'submitting', 'broadcast'].includes(stage);
   byId('send-back').setAttribute('aria-label', stage === 'recipient' ? 'Back to wallet' : 'Back to previous send step');
-  byId('send-recipient-section').hidden = stage !== 'recipient';
+  const isRecipientStage = stage === 'recipient';
+  const showingQrPermission = isRecipientStage && recipientMode === 'permission';
+  const showingQrScanner = isRecipientStage && recipientMode === 'scanning';
+  byId('send-recipient-section').hidden = !isRecipientStage;
+  byId('send-recipient-section').setAttribute('aria-labelledby', showingQrPermission ? 'qr-permission-heading' : showingQrScanner ? 'qr-scanner-heading' : 'recipient-heading');
+  byId('recipient-entry-state').hidden = !isRecipientStage || recipientMode !== 'entry';
+  byId('qr-permission-state').hidden = !showingQrPermission;
+  byId('qr-scanner-state').hidden = !showingQrScanner;
   byId('send-amount-panel').hidden = stage !== 'amount';
-  byId('continue-recipient').hidden = stage !== 'recipient';
+  byId('continue-recipient').hidden = !isRecipientStage || recipientMode !== 'entry';
+  byId('cancel-qr-scan').hidden = !isRecipientStage || recipientMode === 'entry';
   byId('preview-spend').hidden = stage !== 'amount';
   byId('send-summary').hidden = stage !== 'review';
   byId('sign-spend').hidden = stage !== 'review';
-  byId('broadcast-spend').hidden = stage !== 'signed';
+  byId('retry-submit').hidden = stage !== 'submitting' || !currentSpend?.submissionFailed;
   byId('done-send').hidden = stage !== 'broadcast';
-  byId('signed-result').hidden = stage !== 'signed';
   byId('sent-result').hidden = stage !== 'broadcast';
-  byId('signing-progress').hidden = stage !== 'search';
+  byId('signing-progress').hidden = !['search', 'submitting'].includes(stage);
+  const submitting = stage === 'submitting';
+  byId('submit-progress-title').textContent = submitting ? 'Submitting transaction' : 'Finding a valid PQSB spend';
+  byId('signing-status-message').textContent = submitting
+    ? 'Signing and sending to the network. Almost there.'
+    : 'Searching PQSB transaction values. Keep this window open.';
+  byId('signing-key-icon').hidden = submitting;
+  byId('submitting-arrow-icon').hidden = !submitting;
+  byId('send-status').hidden = submitting;
   if (stage === 'search') renderTryCounter(currentSpend?.tries || 0);
-  byId('send-error').hidden = stage === 'search';
-  byId('cancel-spend').hidden = !['search', 'signed'].includes(stage);
+  byId('send-error').hidden = ['search', 'submitting'].includes(stage);
+  byId('cancel-spend').hidden = stage !== 'search';
 }
 
-function chooseSpendSource(amountSats = null, preferredLockId = null) {
+function compactSizeLength(value) {
+  return value < 0xfd ? 1 : value <= 0xffff ? 3 : value <= 0xffff_ffff ? 5 : 9;
+}
+
+function estimatePqsbWitnessBytes(lock) {
+  const parsed = lock.lock || {};
+  const scriptBytes = typeof parsed.script === 'string' ? Math.floor(parsed.script.length / 2) : 0;
+  const slots = Array.isArray(parsed.limits) ? parsed.limits.length : 0;
+  const pins = Number.isSafeInteger(parsed.pins) ? parsed.pins : 0;
+  if (!scriptBytes || !slots) return 4_700;
+  const itemLengths = [73];
+  for (let index = 0; index < slots; index += 1) {
+    if (index < pins) itemLengths.push(32);
+    itemLengths.push(73, 33, 73, 33, 2);
+  }
+  const stackBytes = compactSizeLength(itemLengths.length)
+    + itemLengths.reduce((total, length) => total + compactSizeLength(length) + length, 0);
+  return stackBytes + compactSizeLength(scriptBytes) + scriptBytes;
+}
+
+function estimateSpendVsize(locks) {
+  if (!locks.length) return 0;
+  const inputCount = locks.length;
+  // Two outputs, each conservatively budgeted for a 34-byte witness script hash.
+  const strippedBytes = 4 + compactSizeLength(inputCount) + inputCount * 41 + 1 + 2 * 43 + 4;
+  const witnessBytes = 2 + locks.reduce((total, lock) => total + estimatePqsbWitnessBytes(lock), 0);
+  return Math.ceil((strippedBytes * 4 + witnessBytes) / 4);
+}
+
+function estimateSpendFee(locks) {
+  return Math.max(1_000, Math.ceil(Math.max(1, sendFeeRate) * estimateSpendVsize(locks)));
+}
+
+function supportsMultiVaultSpend(lock) {
+  return Number(lock.signatureVersion || lock.lock?.signatureVersion || 1) === 2
+    && Number(lock.lock?.sighashType || 1) === 0x81;
+}
+
+function getSingleSpendableOutput(lock) {
+  if (!Array.isArray(lock.confirmedUtxos)) return null;
+  const outputs = lock.confirmedUtxos.filter((utxo) => utxo?.status?.confirmed
+    && typeof utxo.txid === 'string' && /^[0-9a-f]{64}$/i.test(utxo.txid)
+    && Number.isSafeInteger(utxo.vout) && utxo.vout >= 0
+    && Number.isSafeInteger(utxo.value) && utxo.value > 0);
+  return outputs.length === 1 ? outputs[0] : null;
+}
+
+function spendableValueSats(lock) {
+  return Number(getSingleSpendableOutput(lock)?.value || 0);
+}
+
+function getFundedSpendLocks(preferredLockId = null) {
   const funded = currentLocks
-    .filter((lock) => Number(lock.balance?.confirmed || 0) > 0 && !lock.spentBy && !lock.lock?.spent_by)
-    .sort((a, b) => Number(a.balance.confirmed) - Number(b.balance.confirmed));
-  const required = sendFeeEstimateSats + 546 + (amountSats || 1);
-  const fitting = funded.filter((lock) => Number(lock.balance.confirmed) >= required);
-  const preferred = preferredLockId && fitting.find((lock) => lock.id === preferredLockId);
-  const lock = preferred || fitting[0] || funded.at(-1) || null;
-  if (currentSpend && lock) currentSpend.lock = lock;
-  return { lock, canCover: Boolean(lock && Number(lock.balance.confirmed) >= required) };
+    .filter((lock) => lock.networkId === activeNetworkId
+      && spendableValueSats(lock) > 0 && !lock.spentBy && !lock.lock?.spent_by)
+    .sort((a, b) => spendableValueSats(b) - spendableValueSats(a));
+  if (preferredLockId) {
+    const index = funded.findIndex((lock) => lock.id === preferredLockId);
+    if (index > 0) funded.unshift(funded.splice(index, 1)[0]);
+  }
+  return funded.slice(0, 16);
 }
 
-function getSingleVaultSpendLimit() {
-  return currentLocks
-    .filter((lock) => Number(lock.balance?.confirmed || 0) > 0 && !lock.spentBy && !lock.lock?.spent_by)
-    .reduce((max, lock) => Math.max(max, Number(lock.balance.confirmed) - sendFeeEstimateSats - 546), 0);
+function chooseSpendPlan(amountSats = null, preferredLockId = null) {
+  const funded = getFundedSpendLocks(preferredLockId);
+  if (!funded.length) return { locks: [], total: 0, fee: 0, canCover: false };
+  if (amountSats === null) {
+    const lock = funded.find((candidate) => spendableValueSats(candidate) >= estimateSpendFee([candidate]) + 547) || funded[0];
+    const total = spendableValueSats(lock);
+    const fee = estimateSpendFee([lock]);
+    return { locks: [lock], total, fee, canCover: total >= fee + 547 };
+  }
+  for (const lock of funded) {
+    const locks = [lock];
+    const total = spendableValueSats(lock);
+    const fee = estimateSpendFee(locks);
+    if (total >= amountSats + fee + 546) return { locks, total, fee, canCover: true };
+  }
+  const compatible = funded.filter(supportsMultiVaultSpend);
+  if (compatible.length) {
+    const locks = [];
+    let total = 0;
+    let fee = 0;
+    for (const lock of compatible) {
+      locks.push(lock);
+      total += spendableValueSats(lock);
+      fee = estimateSpendFee(locks);
+      if (total >= amountSats + fee + 546) return { locks, total, fee, canCover: true };
+    }
+    const allConfirmed = funded.reduce((sum, lock) => sum + spendableValueSats(lock), 0);
+    const legacyFee = estimateSpendFee(funded);
+    return {
+      locks,
+      total,
+      fee,
+      canCover: false,
+      legacyOnly: allConfirmed >= amountSats + legacyFee + 546,
+    };
+  }
+  const lock = funded[0];
+  const total = spendableValueSats(lock);
+  const fee = estimateSpendFee([lock]);
+  const allConfirmed = funded.reduce((sum, candidate) => sum + spendableValueSats(candidate), 0);
+  return {
+    locks: [lock], total, fee, canCover: false,
+    legacyOnly: allConfirmed >= amountSats + estimateSpendFee(funded) + 546,
+  };
+}
+
+function getMaximumSpend() {
+  const locks = getFundedSpendLocks();
+  const singleMaximum = locks.reduce((maximum, lock) => Math.max(
+    maximum,
+    spendableValueSats(lock) - estimateSpendFee([lock]) - 546,
+  ), 0);
+  const compatible = locks.filter(supportsMultiVaultSpend);
+  let multiTotal = 0;
+  let multiMaximum = 0;
+  const selected = [];
+  for (const lock of compatible) {
+    selected.push(lock);
+    multiTotal += spendableValueSats(lock);
+    multiMaximum = Math.max(multiMaximum, multiTotal - estimateSpendFee(selected) - 546);
+  }
+  return Math.max(singleMaximum, multiMaximum, 0);
 }
 
 function renderAmountStep() {
   const amountValue = parseSats(byId('send-amount').value);
-  const { lock, canCover } = chooseSpendSource(amountValue);
-  if (currentSpend && lock) currentSpend.sourceCanCover = canCover;
-  const confirmed = Number(lock?.balance?.confirmed || 0);
+  const plan = chooseSpendPlan(amountValue, currentSpend?.preferredLockId);
+  const lock = plan.locks[0] || currentSpend?.lock || null;
+  const maxAmount = getMaximumSpend();
+  if (currentSpend) {
+    if (lock) currentSpend.lock = lock;
+    currentSpend.sourceCanCover = maxAmount > 0;
+    currentSpend.selectedLocks = plan.locks;
+  }
   const amount = amountValue || 0;
   const amountInput = byId('send-amount');
   amountInput.style.width = `${Math.min(260, Math.max(70, (amountInput.value || amountInput.placeholder).length * 24))}px`;
   byId('recipient-preview').textContent = compactAddress(byId('destination').value.trim());
-  const totalConfirmed = currentLocks
-    .filter((item) => Number(item.balance?.confirmed || 0) > 0 && !item.spentBy && !item.lock?.spent_by)
-    .reduce((total, item) => total + Number(item.balance.confirmed), 0);
-  byId('amount-available').textContent = `${totalConfirmed.toLocaleString()} sats confirmed across vaults`;
-  byId('amount-source-limit').textContent = `Max send from one vault: ${Math.max(0, getSingleVaultSpendLimit()).toLocaleString()} sats`;
+  byId('amount-source-limit').textContent = sendFeeEstimateReady
+    ? `Max spendable across available vaults: ${maxAmount.toLocaleString()} sats`
+    : 'Max spendable across available vaults: Checking…';
   byId('amount-btc-equivalent').textContent = `≈ ${(amount / 100_000_000).toFixed(8)} ${coinUnit(lock?.networkId)}`;
+  sendFeeEstimateSats = plan.fee || 0;
   byId('send-fee-preview').textContent = sendFeeEstimateReady ? `${sendFeeEstimateSats.toLocaleString()} sats` : 'Checking…';
-  const maxAmount = getSingleVaultSpendLimit();
   document.querySelectorAll('[data-amount]').forEach((button) => {
     const raw = button.dataset.amount;
     const value = raw === 'max' ? maxAmount : Number(raw);
-    button.disabled = raw === 'max' ? !sendFeeEstimateReady || maxAmount <= 0 : value > maxAmount;
+    button.disabled = !sendFeeEstimateReady || (raw === 'max' ? maxAmount <= 0 : value > maxAmount);
     button.classList.toggle('is-selected', amount > 0 && value === amount);
   });
-  const fits = sendFeeEstimateReady && amount > 0 && amount + sendFeeEstimateSats + 546 <= confirmed;
+  const fits = sendFeeEstimateReady && amount > 0 && plan.canCover && plan.fee <= 20_000;
   byId('preview-spend').disabled = !fits;
 }
 
@@ -669,27 +1255,36 @@ async function loadSendFeeEstimate(spend = currentSpend) {
     const fees = await fetchJsonWithTimeout(`${apiBases[network]}/v1/fees/recommended`, 15_000, 'the current fee estimate');
     if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return;
     const feeRate = Math.max(1, Number(fees.halfHourFee || fees.hourFee || 1));
-    sendFeeEstimateSats = Math.max(1_000, Math.ceil(feeRate * 1_150));
-    if (sendFeeEstimateSats > 20_000) throw new Error(`Current estimated fee is ${sats(sendFeeEstimateSats)}, above the 20,000 sat limit.`);
+    sendFeeRate = feeRate;
+    sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSats(byId('send-amount').value), spend.preferredLockId).locks);
     sendFeeEstimateReady = true;
     setSendStatus('');
     renderAmountStep();
   } catch (error) {
     if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return;
     byId('send-fee-preview').textContent = 'Unavailable';
+    byId('amount-source-limit').textContent = 'Max spendable across available vaults: Unavailable';
     byId('retry-fee').hidden = false;
     setSendStatus(error instanceof Error ? error.message : 'Could not check the current fee.');
   }
 }
 
 function openSend(preferredLockId = null) {
+  stopQrCamera();
+  recipientMode = 'entry';
+  recipientEditing = false;
+  pendingQrAmountSats = null;
   sendFeeEstimateRequestId += 1;
   sendFeeEstimateSats = 1_100;
+  sendFeeRate = 1;
   sendFeeEstimateReady = false;
-  const { lock: selected, canCover } = chooseSpendSource(null, preferredLockId);
-  currentSpend = selected ? { lock: selected, cursor: { sequence: 1, locktime: 500_000_000 }, tries: 0, sourceCanCover: canCover } : null;
-  byId('send-network').textContent = networkNames[activeNetworkId];
-  byId('recipient-helper').textContent = `Enter a ${networkNames[activeNetworkId]} SegWit address.`;
+  const plan = chooseSpendPlan(null, preferredLockId);
+  const selected = plan.locks[0] || null;
+  const initialMax = getMaximumSpend();
+  currentSpend = selected ? { lock: selected, preferredLockId, tries: 0, sourceCanCover: initialMax > 0, selectedLocks: plan.locks } : null;
+  byId('send-view').dataset.network = activeNetworkId;
+  byId('send-network').textContent = activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4';
+  byId('recipient-helper').textContent = 'Paste or scan a SegWit address.';
   byId('destination').value = '';
   byId('send-amount').value = '';
   byId('amount-validation').textContent = '';
@@ -697,23 +1292,41 @@ function openSend(preferredLockId = null) {
   byId('destination-validation').textContent = '';
   byId('destination-validation').hidden = true;
   byId('destination-validation').className = 'address-validation';
+  byId('recipient-valid-card').hidden = true;
+  byId('recipient-warning').hidden = true;
+  byId('one-deposit-note').hidden = false;
+  byId('qr-camera-error').hidden = true;
+  byId('qr-scan-message').textContent = 'Looking for a QR code…';
   setRecipientButtonState(false);
+  renderRecipientEntry();
   byId('send-summary').replaceChildren();
-  byId('signed-txid').textContent = '';
+  byId('send-error-text').textContent = '';
+  byId('send-error').hidden = true;
+  byId('send-error').className = 'flow-status';
   setStage('recipient');
-  byId('continue-recipient').disabled = !selected || !canCover;
+  byId('continue-recipient').disabled = !selected || initialMax <= 0;
+  const hasCachedConfirmedBalance = currentLocks.some((lock) => Number(lock.balance?.confirmed || 0) > 0 && !lock.spentBy && !lock.lock?.spent_by);
+  const hasMultiOutputVault = currentLocks.some((lock) => Array.isArray(lock.confirmedUtxos)
+    && lock.confirmedUtxos.filter((utxo) => utxo?.status?.confirmed && Number(utxo.value) > 0).length > 1);
   setSendStatus(!selected
-    ? 'No confirmed vault balance is available on this network. Receive funds and refresh first.'
-    : !canCover ? 'No funded vault can cover the estimated fee and a fresh change output.' : '');
+    ? hasMultiOutputVault
+      ? 'A funded vault has multiple confirmed outputs and cannot be spent with the current signer.'
+      : hasCachedConfirmedBalance
+        ? 'Could not verify one spendable confirmed output for these vaults. Refresh balances and try again.'
+        : 'No confirmed vault balance is available on this network. Receive funds and refresh first.'
+    : initialMax <= 0 ? 'No available vault outputs can cover the estimated fee and a fresh change output.' : '');
   showView('send');
 }
 
 byId('receive-back').addEventListener('click', () => { byId('share-sheet').hidden = true; showView('home'); });
 byId('send-back').addEventListener('click', () => {
-  if (sendStage === 'recipient') showView('home');
+  if (sendStage === 'recipient') {
+    stopQrCamera();
+    recipientMode = 'entry';
+    showView('home');
+  }
   else if (sendStage === 'amount') { setSendStatus(''); setStage('recipient'); }
   else if (sendStage === 'review') { setSendStatus(''); setStage('amount'); }
-  else if (sendStage === 'signed') setStage('review');
 });
 byId('share-receive').addEventListener('click', () => { byId('share-sheet').hidden = false; });
 byId('share-overlay').addEventListener('click', () => { byId('share-sheet').hidden = true; });
@@ -757,48 +1370,34 @@ byId('paste-destination').addEventListener('click', async () => {
     setSendStatus(`Paste the address with ${shortcut}.`);
   }
 });
+byId('scan-qr').addEventListener('click', async () => {
+  recipientMode = 'permission';
+  byId('qr-camera-error').hidden = true;
+  setStage('recipient');
+  try {
+    const permission = await navigator.permissions.query({ name: 'camera' });
+    if (permission.state === 'granted') void startQrCamera();
+  } catch {}
+});
+byId('allow-camera-access').addEventListener('click', () => { void requestQrCameraAccess(); });
+byId('cancel-qr-scan').addEventListener('click', exitQrScan);
+byId('edit-recipient-address').addEventListener('click', () => {
+  recipientEditing = true;
+  renderRecipientEntry();
+  byId('destination').focus();
+});
 byId('destination').addEventListener('input', () => {
   const value = byId('destination').value.trim();
-  const validation = byId('destination-validation');
+  if (!applyingQrResult) pendingQrAmountSats = null;
   setRecipientButtonState(Boolean(value));
-  if (!value) {
-    validation.textContent = '';
-    validation.className = 'address-validation';
-    validation.hidden = true;
-    return;
-  }
-  const network = activeNetworkId === 'mainnet' ? /^(bc1|[13])/i : /^(tb1|[mn2])/i;
-  const valid = network.test(value) && value.length >= 26 && value.length <= 90;
-  let icon = byId('destination-validation-icon');
-  if (!icon) {
-    icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    icon.id = 'destination-validation-icon';
-    icon.setAttribute('viewBox', '0 0 24 24');
-    icon.setAttribute('aria-hidden', 'true');
-    validation.prepend(icon);
-  }
-  let message = validation.querySelector('span');
-  if (!message) {
-    message = document.createElement('span');
-    validation.append(message);
-  }
-  icon.hidden = false;
-  icon.innerHTML = valid
-    ? '<path d="m5 12 4 4L19 6"/>'
-    : '<path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3h.01"/>';
-  message.textContent = valid
-    ? `Valid ${networkNames[activeNetworkId]} address format.`
-    : `That doesn’t look like a ${networkNames[activeNetworkId]} address (${activeNetworkId === 'mainnet' ? 'bc1…, 1…, or 3…' : 'tb1…'}).`;
-  validation.className = `address-validation ${valid ? 'valid' : 'invalid'}`;
-  validation.hidden = false;
-  byId('continue-recipient').disabled = !valid || !currentSpend || !currentSpend.sourceCanCover;
+  if (!value) recipientEditing = false;
+  renderRecipientEntry();
 });
 byId('continue-recipient').addEventListener('click', async () => {
   if (!currentSpend) return;
   const destination = byId('destination').value.trim();
   const network = currentSpend.lock.networkId;
-  const addressPrefix = network === 'mainnet' ? /^(bc1|[13])/i : /^(tb1|[mn2])/i;
-  if (!addressPrefix.test(destination) || destination.length < 26 || destination.length > 90) {
+  if (!isRecipientAddressValid(destination, network)) {
     setSendStatus('Enter a valid address for the selected Bitcoin network.');
     return;
   }
@@ -807,9 +1406,10 @@ byId('continue-recipient').addEventListener('click', async () => {
   sendFeeEstimateReady = false;
   byId('amount-validation').hidden = true;
   byId('amount-validation').textContent = '';
-  byId('send-amount').value = '';
+  byId('send-amount').value = pendingQrAmountSats ? String(pendingQrAmountSats) : '';
+  pendingQrAmountSats = null;
   setStage('amount');
-  renderAmountStep();
+  byId('send-amount').dispatchEvent(new Event('input', { bubbles: true }));
   void loadSendFeeEstimate(spend);
 });
 byId('retry-fee').addEventListener('click', () => {
@@ -819,8 +1419,7 @@ byId('retry-fee').addEventListener('click', () => {
 byId('edit-recipient').addEventListener('click', () => { setSendStatus(''); setStage('recipient'); });
 document.querySelectorAll('[data-amount]').forEach((button) => button.addEventListener('click', () => {
   if (button.dataset.amount === 'max') {
-    const available = Number(currentSpend?.lock?.balance?.confirmed || 0);
-    const max = Math.max(0, available - sendFeeEstimateSats - 546);
+    const max = getMaximumSpend();
     byId('send-amount').value = max ? String(max) : '';
   } else {
     byId('send-amount').value = button.dataset.amount;
@@ -839,13 +1438,17 @@ byId('send-amount').addEventListener('input', () => {
   }
   const amount = parseSats(raw);
   renderAmountStep();
-  const confirmed = Number(currentSpend?.lock?.balance?.confirmed || 0);
-  const valid = amount !== null && currentSpend?.sourceCanCover && amount + sendFeeEstimateSats + 546 <= confirmed;
+  const plan = chooseSpendPlan(amount, currentSpend?.preferredLockId);
+  const valid = amount !== null && plan.canCover && plan.fee <= 20_000;
   validation.textContent = amount === null
     ? 'Enter a positive whole number of sats.'
     : valid ? '' : !currentSpend?.sourceCanCover
-      ? 'No single funded vault can cover this amount. Sending from multiple vaults is not supported yet.'
-      : 'Amount plus the estimated fee must leave enough for a fresh vault.';
+      ? plan.legacyOnly
+        ? 'These older vaults can’t be combined in one send. Spend them individually or use new vaults for a combined send.'
+        : 'Not enough confirmed funds across compatible vaults for this amount, fees, and change.'
+      : plan.fee > 20_000
+        ? 'The estimated network fee exceeds the 20,000 sat send limit.'
+        : 'Amount plus the estimated fee must leave enough for a fresh vault.';
   validation.className = `field-validation${valid ? '' : ' invalid'}`;
   validation.hidden = valid;
 });
@@ -883,6 +1486,7 @@ byId('network').addEventListener('change', async () => {
   await chrome.storage.local.set({ [NETWORK_KEY]: activeNetworkId });
   await loadLocks();
   renderVaults();
+  void refreshBitcoinPrice({ force: true });
   if (currentLocks.length) refreshBalances();
 });
 byId('send-open').addEventListener('click', () => openSend());
@@ -890,6 +1494,17 @@ byId('receive-open').addEventListener('click', () => receive().catch((error) => 
 byId('empty-receive').addEventListener('click', () => receive().catch((error) => showBalanceStatus(error.message || 'Could not open receive.')));
 const settingsDrawer = byId('settings-drawer');
 chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === 'pq-wallet:camera-permission-granted') {
+    void resumeQrCameraAfterPermission();
+    return;
+  }
+  if (message?.type === 'pq-wallet:camera-permission-failed') {
+    if (!byId('send-view').hidden && sendStage === 'recipient' && recipientMode === 'permission') {
+      byId('qr-camera-error').textContent = message.message || 'Chrome did not grant camera access. Open the permission tab to allow it, then try again.';
+      byId('qr-camera-error').hidden = false;
+    }
+    return;
+  }
   if (message?.type !== 'pqsb:wallet-auto-locked') return;
   closeSettingsDrawer();
   showSecurity('unlock');
@@ -919,6 +1534,11 @@ byId('switch-side-panel').addEventListener('click', async () => {
   } catch (error) {
     console.error('Could not open the PQ Wallet side panel.', error);
     showBalanceStatus('Could not open the side panel. Try again from a regular browser tab.');
+  }
+});
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'local' && changes['pq-wallet-camera-permission-ready']?.newValue) {
+    void resumeQrCameraAfterPermission();
   }
 });
 byId('open-settings-page').addEventListener('click', () => showDrawerPage('settings'));
@@ -962,12 +1582,29 @@ document.querySelectorAll('[data-close]').forEach((button) => button.addEventLis
 document.querySelectorAll('dialog').forEach((element) => element.addEventListener('click', (event) => {
   if (event.target === element) element.close();
 }));
+byId('transaction-detail-close').addEventListener('click', () => byId('transaction-dialog').close());
+byId('transaction-dialog').addEventListener('close', () => {
+  activeTransactionDetails = null;
+  byId('transaction-dialog').classList.remove('is-visible');
+});
+byId('transaction-detail-copy').addEventListener('click', async () => {
+  if (!activeTransactionDetails?.txid) return;
+  const status = byId('transaction-detail-copy-status');
+  try {
+    await navigator.clipboard.writeText(activeTransactionDetails.txid);
+    status.textContent = 'Transaction ID copied.';
+    byId('transaction-detail-copy').setAttribute('aria-label', 'Transaction ID copied');
+  } catch {
+    status.textContent = 'Could not copy the transaction ID.';
+  }
+});
 
 byId('preview-spend').addEventListener('click', async () => {
   if (!currentSpend) return;
   const destination = byId('destination').value.trim();
   const recipientSats = parseSats(byId('send-amount').value);
-  const lock = currentSpend.lock;
+  const plan = chooseSpendPlan(recipientSats, currentSpend.preferredLockId);
+  const lock = plan.locks[0] || currentSpend.lock;
   const base = apiBases[lock.networkId];
   const button = byId('preview-spend');
   const originalButtonContent = button.innerHTML;
@@ -986,19 +1623,54 @@ byId('preview-spend').addEventListener('click', async () => {
   try {
     if (!destination) throw new Error('Enter the recipient Bitcoin address.');
     if (recipientSats === null) throw new Error('Enter a positive whole number of sats.');
-    if (recipientSats > Number(lock.balance?.confirmed || 0)) throw new Error('Amount exceeds this vault’s confirmed balance.');
-    const [utxos, fees] = await Promise.all([
-      fetchJsonWithTimeout(`${base}/address/${encodeURIComponent(lock.address)}/utxo`, 30_000, 'confirmed vault funding'),
-      fetchJsonWithTimeout(`${base}/v1/fees/recommended`, 30_000, 'the current fee estimate'),
-    ]);
-    const confirmed = Array.isArray(utxos) ? utxos.filter((utxo) => utxo.status?.confirmed && Number.isSafeInteger(utxo.value) && utxo.value > 0) : [];
-    if (confirmed.length !== 1) throw new Error(confirmed.length ? 'This vault has multiple confirmed outputs. The signer handles one funding output at a time; it will not combine them.' : 'No confirmed funding output was found. Refresh after the deposit confirms.');
+    if (!plan.canCover) {
+      throw new Error(plan.legacyOnly
+        ? 'These older vaults can’t be combined in one send. Spend them individually or use new vaults for a combined send.'
+        : 'Not enough confirmed funds across compatible vaults for this amount, the network fee, and a fresh change vault.');
+    }
+    const fees = await fetchJsonWithTimeout(`${base}/v1/fees/recommended`, 30_000, 'the current fee estimate');
     const feeRate = Math.max(1, Number(fees.halfHourFee || fees.hourFee || 1));
-    const feeSats = Math.max(1_000, Math.ceil(feeRate * 1_150));
+    sendFeeRate = feeRate;
+    const selectedInputs = [];
+    const seenOutpoints = new Set();
+    let inputTotalSats = 0;
+    let feeSats = 0;
+    let vaultsWithMultipleOutputs = 0;
+    for (const candidate of plan.locks) {
+      const utxos = await fetchJsonWithTimeout(
+        `${base}/address/${encodeURIComponent(candidate.address)}/utxo`,
+        30_000,
+        'confirmed vault funding',
+      );
+      const confirmed = Array.isArray(utxos)
+        ? utxos.filter((utxo) => utxo.status?.confirmed && Number.isSafeInteger(utxo.value) && utxo.value > 0)
+        : [];
+      if (confirmed.length !== 1) {
+        if (confirmed.length > 1) vaultsWithMultipleOutputs += 1;
+        continue;
+      }
+      const funding = confirmed[0];
+      const outpoint = `${String(funding.txid).toLowerCase()}:${Number(funding.vout)}`;
+      if (seenOutpoints.has(outpoint)) continue;
+      seenOutpoints.add(outpoint);
+      selectedInputs.push({ lock: candidate, funding });
+      inputTotalSats += funding.value;
+      feeSats = estimateSpendFee(selectedInputs.map((input) => input.lock));
+      if (inputTotalSats >= recipientSats + feeSats + 546) break;
+    }
+    if (inputTotalSats < recipientSats + feeSats + 546) {
+      const note = vaultsWithMultipleOutputs
+        ? ' This vault has multiple confirmed outputs and cannot be spent with the current one-time signer.'
+        : '';
+      throw new Error(`The selected vault does not have one confirmed output with enough balance for this amount and the network fee.${note}`);
+    }
+    if (selectedInputs.length > 1 && selectedInputs.some(({ lock }) => !supportsMultiVaultSpend(lock))) {
+      throw new Error('These older PQSB vaults can only be spent one at a time.');
+    }
     if (feeSats > 20_000) throw new Error(`Current estimated fee is ${sats(feeSats)}, above the 20,000 sat limit.`);
-    const funding = confirmed[0];
-    const changeSats = funding.value - recipientSats - feeSats;
+    const changeSats = inputTotalSats - recipientSats - feeSats;
     if (changeSats < 546) throw new Error('This amount leaves too little for a fresh PQSB change vault after the network fee. Lower the amount.');
+    const signingLock = selectedInputs[0].lock;
     let changeLock = currentSpend.changeLock;
     if (changeLock) {
       const savedChangeLock = await sendMessage({ type: 'pqsb:get-lock-info', lockId: changeLock.id });
@@ -1007,8 +1679,8 @@ byId('preview-spend').addEventListener('click', async () => {
     if (!changeLock) {
       showLoading('Creating fresh change vault…');
       const created = await sendMessage({
-        type: 'pqsb:create-lock', level: lock.level, networkId: lock.networkId,
-        label: `Change vault · Level ${lock.level}`,
+        type: 'pqsb:create-lock', level: signingLock.level, networkId: signingLock.networkId,
+        label: `Change vault · Level ${signingLock.level}`,
       });
       if (!created?.ok) throw new Error(created?.error || 'Could not create the fresh PQSB change vault.');
       changeLock = created;
@@ -1018,15 +1690,38 @@ byId('preview-spend').addEventListener('click', async () => {
     currentSpend.changeLockId = changeLock.id;
     currentSpend.changeDestination = changeLock.address;
     showLoading('Preparing transaction…');
+    const randomValues = crypto.getRandomValues(new Uint32Array(selectedInputs.length + 1));
+    const locktime = 500_000_000 + (randomValues[0] % 536_870_912);
+    const fundingOutputs = selectedInputs.map(({ funding }) => ({
+      txid: funding.txid,
+      vout: Number(funding.vout),
+      amountSats: Number(funding.value),
+    }));
     const built = await withTimeout(sendMessage({
       type: 'pqsb:build-spend',
       request: {
-        fundingTxid: funding.txid, fundingVout: funding.vout, amountSats: funding.value,
-        recipientSats, feeSats, destination, changeDestination: changeLock.address, networkId: lock.networkId,
+        fundingOutputs, locktime, recipientSats, feeSats, destination,
+        changeDestination: changeLock.address, networkId: signingLock.networkId,
       },
     }), 30_000, 'PQSB preview took too long. Close and reopen the send form, then try again.');
     if (!built?.ok) throw new Error(built?.error || 'Could not prepare the spend transaction.');
-    currentSpend = { ...currentSpend, destination, recipientSats, funding, feeSats, changeSats: built.changeSats, txHex: built.txHex };
+    currentSpend = {
+      ...currentSpend,
+      lock: signingLock,
+      destination,
+      recipientSats,
+      inputs: selectedInputs.map(({ lock: inputLock, funding }, index) => {
+        const sequence = 1 + (randomValues[index + 1] % 0x7fff_fffe);
+        return { lock: inputLock, funding, cursor: sequence, signed: false };
+      }),
+      fundingOutputs,
+      feeSats,
+      inputTotalSats,
+      changeSats: built.changeSats,
+      txHex: built.txHex,
+      locktime,
+      tries: 0,
+    };
     const summary = byId('send-summary');
     summary.replaceChildren();
     const amountCard = document.createElement('div');
@@ -1039,7 +1734,7 @@ byId('preview-spend').addEventListener('click', async () => {
     const amountUnit = document.createElement('span');
     amountUnit.textContent = 'sats';
     const amountCoin = document.createElement('small');
-    amountCoin.textContent = coinAmount(built.sendSats, lock.networkId);
+    amountCoin.textContent = coinAmount(built.sendSats, signingLock.networkId);
     amountCard.append(amountLabel, amountValue, amountUnit, amountCoin);
     summary.append(amountCard);
     const recipient = document.createElement('div');
@@ -1070,10 +1765,10 @@ byId('preview-spend').addEventListener('click', async () => {
     const details = document.createElement('div');
     details.className = 'send-summary-details';
     for (const [label, value] of [
-      ['Vault', `PQSB · Level ${lock.level}`],
-      ['From vault', lock.address],
-      ['Change to fresh vault', changeLock.address], ['Returned amount', coinAmount(built.changeSats, lock.networkId)],
-      ...(lock.networkId === 'mainnet' ? [['Mainnet', 'This transaction moves real BTC.']] : []),
+      ['Vaults used', `${selectedInputs.length} separate PQSB vaults`],
+      ...selectedInputs.map(({ lock: inputLock }, index) => [`Vault ${index + 1}`, `Level ${inputLock.level} · ${inputLock.address}`]),
+      ['Change to fresh vault', changeLock.address], ['Returned amount', coinAmount(built.changeSats, signingLock.networkId)],
+      ...(signingLock.networkId === 'mainnet' ? [['Mainnet', 'This transaction moves real BTC.']] : []),
     ]) {
       const row = document.createElement('div');
       row.className = 'send-summary-row';
@@ -1107,39 +1802,59 @@ byId('sign-spend').addEventListener('click', async () => {
   byId('progress-send-recipient').title = spend.destination || '';
   setStage('search');
   try {
-    while (spend.tries < 100_000_000 && !spend.cancelled) {
-      renderTryCounter(spend.tries);
-      const result = await sendMessage({
-        type: 'pqsb:sign-spend', lockId: spend.lock.id,
-        fundingTxid: spend.funding.txid, fundingVout: spend.funding.vout,
-        amountSats: spend.funding.value, recipientSats: spend.recipientSats,
-        destination: spend.destination,
-        changeLockId: spend.changeLockId,
-        changeDestination: spend.changeDestination || spend.changeLock?.address,
-        txHex: spend.txHex, startSequence: spend.cursor.sequence,
-        startLocktime: spend.cursor.locktime, maxTries: 500_000, maxFeeSats: 20_000,
-      });
-      if (spend.cancelled || currentSpend !== spend) return;
-      if (!result?.ok) throw new Error(result?.error || 'PQSB signer failed.');
-      spend.tries += Number(result.tries || 0);
-      if (result.complete) {
-        spend.signedTx = result.signedTx;
-        spend.txid = result.txid;
-        byId('signed-send-amount').textContent = sats(spend.recipientSats);
-        byId('signed-send-recipient').textContent = displayAddress(spend.destination);
-        byId('signed-send-recipient').title = spend.destination;
-        byId('signed-fee').textContent = sats(spend.feeSats);
-        setStage('signed');
-        byId('signed-txid').href = `${explorerTxBases[currentSpend.lock.networkId]}${result.txid}`;
-        byId('signed-txid').textContent = result.txid;
-        setSendStatus(`Signed locally after ${spend.tries.toLocaleString()} tries.`, true);
-        return;
+    for (let inputIndex = 0; inputIndex < spend.inputs.length; inputIndex += 1) {
+      const input = spend.inputs[inputIndex];
+      if (input.signed) continue;
+      while (spend.tries < 100_000_000 && !spend.cancelled) {
+        renderTryCounter(spend.tries);
+        const result = await sendMessage({
+          type: 'pqsb:sign-spend',
+          lockId: input.lock.id,
+          inputs: spend.inputs.map(({ lock: inputLock, funding }) => ({
+            lockId: inputLock.id,
+            txid: funding.txid,
+            vout: Number(funding.vout),
+            amountSats: Number(funding.value),
+          })),
+          inputIndex,
+          amountSats: input.funding.value,
+          recipientSats: spend.recipientSats,
+          feeSats: spend.feeSats,
+          destination: spend.destination,
+          changeLockId: spend.changeLockId,
+          changeDestination: spend.changeDestination || spend.changeLock?.address,
+          txHex: spend.txHex,
+          startSequence: input.cursor,
+          startLocktime: spend.locktime,
+          maxTries: 500_000,
+          maxFeeSats: 20_000,
+        });
+        if (spend.cancelled || currentSpend !== spend) return;
+        if (!result?.ok) throw new Error(result?.error || 'PQSB signer failed.');
+        spend.tries += Number(result.tries || 0);
+        if (result.complete) {
+          input.signed = true;
+          input.cursor = result.nextSequence;
+          spend.txHex = result.signedTx;
+          spend.txid = result.txid;
+          break;
+        }
+        input.cursor = result.nextSequence;
+        if (input.cursor > 0x7fff_ffff) {
+          throw new Error(`Vault ${inputIndex + 1} exhausted its signing search range. Review the spend again to generate a fresh search nonce.`);
+        }
       }
-      spend.cursor = { sequence: result.nextSequence, locktime: result.nextLocktime };
+      if (spend.cancelled || currentSpend !== spend) return;
+      if (spend.tries >= 100_000_000 && !input.signed) break;
     }
     if (spend.cancelled || currentSpend !== spend) return;
+    if (spend.inputs.every((input) => input.signed)) {
+      spend.signedTx = spend.txHex;
+      await submitSignedSpend(spend);
+      return;
+    }
     setStage('review');
-    setSendStatus('Search paused after 100 million tries. Click Sign PQSB spend to continue.');
+    setSendStatus('Search paused after 100 million tries. Click Sign and submit to continue.');
   } catch (error) {
     setStage('review');
     setSendStatus(error instanceof Error ? error.message : 'PQSB signing failed.');
@@ -1148,60 +1863,78 @@ byId('sign-spend').addEventListener('click', async () => {
   }
 });
 
-byId('broadcast-spend').addEventListener('click', async () => {
-  if (!currentSpend?.signedTx) return;
-  const button = byId('broadcast-spend');
+async function submitSignedSpend(spend) {
+  if (!spend?.signedTx || currentSpend !== spend) return;
+  const button = byId('retry-submit');
   const originalContent = button.innerHTML;
+  spend.submissionFailed = false;
   button.disabled = true;
-  button.innerHTML = '<span class="button-spinner" aria-hidden="true"></span><span>Broadcasting</span>';
-  byId('cancel-spend').hidden = true;
+  button.innerHTML = '<span class="button-spinner" aria-hidden="true"></span><span>Submitting</span>';
+  setStage('submitting');
   setSendStatus('');
   try {
-    const base = apiBases[currentSpend.lock.networkId];
-    const response = await fetch(`${base}/tx`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: currentSpend.signedTx });
-    const submittedTxid = (await response.text()).trim().toLowerCase();
-    if (!response.ok) throw new Error(`Mempool.space returned HTTP ${response.status}: ${submittedTxid.slice(0, 180)}`);
-    if (submittedTxid !== currentSpend.txid) throw new Error('Explorer returned a different transaction ID than the signed transaction.');
-    const marked = await sendMessage({ type: 'pqsb:mark-broadcast', lockId: currentSpend.lock.id, txid: submittedTxid });
+    const base = apiBases[spend.lock.networkId];
+    let submittedTxid = spend.txid;
+    if (!spend.networkAccepted) {
+      const response = await fetch(`${base}/tx`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: spend.signedTx });
+      submittedTxid = (await response.text()).trim().toLowerCase();
+      if (!response.ok) throw new Error(`Mempool.space returned HTTP ${response.status}: ${submittedTxid.slice(0, 180)}`);
+      if (submittedTxid !== spend.txid) throw new Error('Explorer returned a different transaction ID than the signed transaction.');
+      spend.networkAccepted = true;
+    }
+    const marked = await sendMessage({
+      type: 'pqsb:mark-broadcast',
+      lockIds: spend.inputs.map((input) => input.lock.id),
+      txid: submittedTxid,
+    });
     if (!marked?.ok) throw new Error(marked?.error || 'Submitted, but the local vault status could not be updated.');
     const sentHistoryItem = {
       txid: submittedTxid,
+      networkId: spend.lock.networkId,
       direction: 'sent',
-      amountSats: currentSpend.recipientSats,
-      netSats: -Number(currentSpend.funding.value || currentSpend.recipientSats),
+      amountSats: spend.recipientSats,
+      netSats: -(Number(spend.recipientSats) + Number(spend.feeSats)),
+      destination: spend.destination,
+      feeSats: Number(spend.feeSats),
       confirmed: false,
       blockTime: 0,
       firstSeen: Date.now(),
     };
-    activity = [sentHistoryItem, ...activity.filter((tx) => tx.txid !== submittedTxid)].slice(0, 10);
+    const selfTransfer = allLocks.some((lock) => lock.networkId === spend.lock.networkId && lock.address === spend.destination);
+    const receivedHistoryItem = selfTransfer ? {
+      ...sentHistoryItem,
+      direction: 'received',
+      amountSats: spend.recipientSats,
+      netSats: Number(spend.recipientSats),
+    } : null;
+    activity = [sentHistoryItem, ...(receivedHistoryItem ? [receivedHistoryItem] : []), ...activity.filter((tx) => tx.txid !== submittedTxid)].slice(0, 10);
     renderHistory();
     const historyStored = await chrome.storage.local.get(HISTORY_KEY);
     const savedHistory = historyStored[HISTORY_KEY] && typeof historyStored[HISTORY_KEY] === 'object' ? historyStored[HISTORY_KEY] : {};
-    savedHistory[currentSpend.lock.networkId] = activity;
+    savedHistory[spend.lock.networkId] = activity;
     await chrome.storage.local.set({ [HISTORY_KEY]: savedHistory });
-    networkSnapshots[currentSpend.lock.networkId] = { ...networkSnapshots[currentSpend.lock.networkId], history: activity };
+    networkSnapshots[spend.lock.networkId] = { ...networkSnapshots[spend.lock.networkId], history: activity };
     storageWriteQueue = storageWriteQueue.catch(() => {}).then(() => chrome.storage.local.set({ [SNAPSHOT_KEY]: networkSnapshots }));
     await storageWriteQueue;
     byId('sent-txid').textContent = submittedTxid;
-    byId('sent-explorer').href = `${explorerTxBases[currentSpend.lock.networkId]}${submittedTxid}`;
+    byId('sent-explorer').href = `${explorerTxBases[spend.lock.networkId]}${submittedTxid}`;
     byId('send-error-text').textContent = '';
     byId('send-error').className = 'flow-status';
     setStage('broadcast');
     setSendStatus('Submitted to Mempool.space. Submission is not confirmation.', true);
     await refreshBalances();
   } catch (error) {
-    setSendStatus(error instanceof Error ? error.message : 'Could not broadcast the signed transaction.');
+    if (currentSpend !== spend) return;
+    spend.submissionFailed = true;
+    setStage('submitting');
+    setSendStatus(error instanceof Error ? error.message : 'Could not submit the signed transaction.');
   } finally {
     button.innerHTML = originalContent;
     button.disabled = false;
-    if (sendStage === 'signed') byId('cancel-spend').hidden = false;
   }
-});
-
-byId('copy-raw').addEventListener('click', async () => {
-  if (!currentSpend?.signedTx) return;
-  await navigator.clipboard.writeText(currentSpend.signedTx);
-  setSendStatus('Signed transaction hex copied.', true);
+}
+byId('retry-submit').addEventListener('click', () => {
+  if (currentSpend?.submissionFailed) void submitSignedSpend(currentSpend);
 });
 byId('done-send').addEventListener('click', () => showView('home'));
 byId('cancel-spend').addEventListener('click', () => {
@@ -1676,10 +2409,13 @@ async function initializeWalletContent() {
   const savedLevel = Number(stored[LEVEL_KEY]);
   if (SUPPORTED_LEVELS.includes(savedLevel)) defaultLevel = savedLevel;
   byId('network').value = activeNetworkId;
+  await loadCachedBitcoinPrice();
+  void refreshBitcoinPrice({ force: true });
   const locks = await loadLocks();
   showView('home');
   if (locks.length) await refreshBalances();
   else renderHistory();
+  await resumeQrCameraAfterPermission();
 }
 
 async function initialize() {

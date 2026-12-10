@@ -353,7 +353,8 @@ async function createLock(message) {
     const core = await (corePromise ??= loadPqsbWasm());
     const entropyHex = toHex(entropy);
     entropy.fill(0);
-    const generated = core.run({ action: 'create-lock', level, networkId, entropy: entropyHex });
+    const signatureVersion = 2;
+    const generated = core.run({ action: 'create-lock', level, networkId, entropy: entropyHex, signatureVersion });
     wallet.nextIndex = index + 1;
     const id = crypto.randomUUID();
     const label = typeof message.label === 'string' ? message.label.trim().slice(0, 40) : '';
@@ -366,6 +367,7 @@ async function createLock(message) {
       ownerUserId: typeof message.userId === 'string' ? message.userId : null,
       derivationIndex: index,
       derivationVersion: wallet.derivationVersion,
+      signatureVersion: generated.signatureVersion || signatureVersion,
       derivationPath: path,
       createdAt: new Date().toISOString(),
       spentBy: null,
@@ -503,22 +505,30 @@ async function scanRecoveryIndex(message) {
   const networks = [preferredNetwork, ...RECOVERY_NETWORKS.filter((network) => network !== preferredNetwork)];
   const levels = [preferredLevel, ...RECOVERY_LEVELS.filter((level) => level !== preferredLevel)];
   const core = await (corePromise ??= loadPqsbWasm());
-  const candidates = [];
-  for (const networkId of networks) {
-    for (const level of levels) {
-      const { entropy, path } = deriveVaultEntropy(wallet.seed, { networkId, level, index });
-      const generated = core.run({ action: 'create-lock', level, networkId, entropy: toHex(entropy) });
-      entropy.fill(0);
-      candidates.push({ networkId, level, path, generated });
-      await new Promise((resolve) => setTimeout(resolve, 0));
+  async function createRecoveryCandidates(signatureVersion) {
+    const candidates = [];
+    for (const networkId of networks) {
+      for (const level of levels) {
+        const { entropy, path } = deriveVaultEntropy(wallet.seed, { networkId, level, index });
+        const entropyHex = toHex(entropy);
+        entropy.fill(0);
+        const generated = core.run({ action: 'create-lock', level, networkId, entropy: entropyHex, signatureVersion });
+        candidates.push({ networkId, level, path, signatureVersion, generated });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
     }
+    return candidates;
   }
 
-  const used = await mapWithLimit(candidates, 2, async (candidate) => ({
-    candidate,
-    used: await checkAddressHistory(candidate.networkId, candidate.generated.address),
-  }));
-  const match = used.find((item) => item.used)?.candidate;
+  async function findUsedCandidate(candidates) {
+    const used = await mapWithLimit(candidates, 2, async (candidate) => ({
+      candidate,
+      used: await checkAddressHistory(candidate.networkId, candidate.generated.address),
+    }));
+    return used.find((item) => item.used)?.candidate || null;
+  }
+  const match = await findUsedCandidate(await createRecoveryCandidates(2))
+    || await findUsedCandidate(await createRecoveryCandidates(1));
   if (match) {
     const record = {
       id: crypto.randomUUID(),
@@ -529,6 +539,7 @@ async function scanRecoveryIndex(message) {
       ownerUserId: null,
       derivationIndex: index,
       derivationVersion: DERIVATION_VERSION,
+      signatureVersion: match.signatureVersion,
       derivationPath: match.path,
       createdAt: new Date().toISOString(),
       spentBy: null,
@@ -536,9 +547,9 @@ async function scanRecoveryIndex(message) {
     };
     await updateWallet((current) => {
       if (!current.seed) throw new Error('The wallet keyring changed during account search.');
-      const existing = Object.values(current.vaults).find((lock) => lock.derivationPath === record.derivationPath);
+      const existing = Object.values(current.vaults).find((lock) => lock.derivationPath === record.derivationPath
+        && Number(lock.signatureVersion || lock.lock?.signatureVersion || 1) === record.signatureVersion);
       if (!existing) current.vaults[record.id] = record;
-      current.derivationVersion = DERIVATION_VERSION;
       current.nextIndex = Math.max(Number(current.nextIndex) || 0, index + 1);
       return true;
     });
@@ -566,14 +577,58 @@ async function getLockInfo(message) {
 
 async function signSpend(message) {
   const locks = await getLocks();
-  const lock = locks[message.lockId];
-  if (!lock) throw new Error('PQSB lock was not found in this extension profile.');
-  if (lock.spentBy || lock.lock?.spent_by) throw new Error('This PQSB lock is already marked as spent.');
+  const inputs = message.inputs;
+  if (!Array.isArray(inputs) || inputs.length < 1 || inputs.length > 16) {
+    throw new Error('A PQSB spend must use between 1 and 16 vault inputs.');
+  }
+  const inputIndex = Number(message.inputIndex);
+  if (!Number.isSafeInteger(inputIndex) || inputIndex < 0 || inputIndex >= inputs.length) {
+    throw new Error('The selected PQSB vault input is invalid.');
+  }
+  const seenLockIds = new Set();
+  const seenOutpoints = new Set();
+  const fundingOutputs = [];
+  let networkId = null;
+  for (const input of inputs) {
+    if (!input || typeof input.lockId !== 'string' || seenLockIds.has(input.lockId)) {
+      throw new Error('A PQSB spend must use a different vault for each input.');
+    }
+    seenLockIds.add(input.lockId);
+    const lock = locks[input.lockId];
+    if (!lock?.address || !lock.lock) throw new Error('A selected PQSB vault was not found in this extension profile.');
+    if (lock.spentBy || lock.lock?.spent_by) throw new Error('One of the selected PQSB vaults is already marked as spent.');
+    if (!['mainnet', 'testnet4'].includes(lock.networkId)) throw new Error('A selected PQSB vault has an unsupported Bitcoin network.');
+    if (!networkId) networkId = lock.networkId;
+    if (lock.networkId !== networkId) throw new Error('All PQSB vault inputs must use the same Bitcoin network.');
+    if (typeof input.txid !== 'string' || !/^[0-9a-f]{64}$/i.test(input.txid)) {
+      throw new Error('A selected funding transaction ID is invalid.');
+    }
+    const vout = Number(input.vout);
+    const amountSats = Number(input.amountSats);
+    if (!Number.isSafeInteger(vout) || vout < 0 || vout > 0xffff_ffff
+      || !Number.isSafeInteger(amountSats) || amountSats <= 0 || amountSats > 2_100_000_000_000_000) {
+      throw new Error('A selected PQSB funding output is invalid.');
+    }
+    const outpoint = `${input.txid.toLowerCase()}:${vout}`;
+    if (seenOutpoints.has(outpoint)) throw new Error('The same Bitcoin funding output cannot be selected more than once.');
+    seenOutpoints.add(outpoint);
+    fundingOutputs.push({ txid: input.txid.toLowerCase(), vout, amountSats });
+  }
+  if (inputs.length > 1 && inputs.some((input) => {
+    const lock = locks[input.lockId];
+    return Number(lock?.signatureVersion || lock?.lock?.signatureVersion || 1) !== 2
+      || Number(lock?.lock?.sighashType || 1) !== 0x81;
+  })) {
+    throw new Error('These older PQSB vaults can only be spent one at a time.');
+  }
+  const selectedInput = inputs[inputIndex];
+  if (selectedInput.lockId !== message.lockId) throw new Error('The selected PQSB signer does not match the transaction input.');
+  const lock = locks[selectedInput.lockId];
   const changeLock = typeof message.changeLockId === 'string' ? locks[message.changeLockId] : null;
   if (!changeLock || !changeLock.address || !changeLock.lock) {
     throw new Error('The fresh PQSB change vault could not be found in this extension profile. Review the spend again to create it.');
   }
-  if (changeLock.networkId !== lock.networkId || changeLock.spentBy || changeLock.lock?.spent_by) {
+  if (changeLock.networkId !== networkId || seenLockIds.has(changeLock.id) || changeLock.spentBy || changeLock.lock?.spent_by) {
     throw new Error('The PQSB change vault is used or belongs to a different network. Review the spend again.');
   }
   if (message.changeDestination && message.changeDestination !== changeLock.address) {
@@ -583,16 +638,17 @@ async function signSpend(message) {
   return core.run({
     action: 'sign-spend',
     lockData: lock,
-    networkId: lock.networkId,
-    fundingTxid: message.fundingTxid,
-    fundingVout: Number(message.fundingVout),
-    amountSats: Number(message.amountSats),
+    networkId,
+    fundingOutputs,
+    inputIndex,
+    amountSats: Number(selectedInput.amountSats),
     recipientSats: Number(message.recipientSats),
+    feeSats: Number(message.feeSats),
     destination: message.destination,
     changeDestination: changeLock.address,
     txHex: message.txHex,
     startSequence: Number(message.startSequence || 1),
-    startLocktime: Number(message.startLocktime || 500_000_000),
+    startLocktime: Number(message.startLocktime),
     maxTries: Number(message.maxTries || 25_000),
     maxFeeSats: Number(message.maxFeeSats || 20_000),
   });
@@ -600,15 +656,25 @@ async function signSpend(message) {
 
 async function markBroadcast(message) {
   return updateLocks((locks) => {
-    const lock = locks[message.lockId];
-    if (!lock) throw new Error('PQSB lock was not found in this extension profile.');
-    if (lock.spentBy || lock.lock?.spent_by) throw new Error('This PQSB lock has already been marked as spent.');
+    const lockIds = Array.isArray(message.lockIds) ? message.lockIds : [message.lockId];
+    if (lockIds.length < 1 || lockIds.length > 16 || new Set(lockIds).size !== lockIds.length
+      || lockIds.some((id) => typeof id !== 'string')) {
+      throw new Error('Invalid list of spent PQSB vaults.');
+    }
     const txid = typeof message.txid === 'string' && /^[0-9a-f]{64}$/i.test(message.txid) ? message.txid.toLowerCase() : null;
     if (!txid) throw new Error('Invalid transaction ID.');
-    lock.spentBy = txid;
-    lock.spentAt = new Date().toISOString();
-    lock.lock.spent_by = txid;
-    return { lockId: lock.id, txid };
+    const selected = lockIds.map((id) => locks[id]);
+    if (selected.some((lock) => !lock)) throw new Error('A spent PQSB vault was not found in this extension profile.');
+    if (selected.some((lock) => lock.spentBy || lock.lock?.spent_by)) {
+      throw new Error('One of these PQSB vaults has already been marked as spent.');
+    }
+    const spentAt = new Date().toISOString();
+    for (const lock of selected) {
+      lock.spentBy = txid;
+      lock.spentAt = spentAt;
+      lock.lock.spent_by = txid;
+    }
+    return { lockIds: selected.map((lock) => lock.id), txid };
   });
 }
 

@@ -118,7 +118,7 @@ fn der_int(value: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn opening_der(r: &[u8], s: &BigUint) -> Vec<u8> {
+fn opening_der(r: &[u8], s: &BigUint, sighash_type: u8) -> Vec<u8> {
     let rb = der_int(r);
     let sb = der_int(&s.to_bytes_be());
     let body_len = 2 + rb.len() + 2 + sb.len();
@@ -126,7 +126,7 @@ fn opening_der(r: &[u8], s: &BigUint) -> Vec<u8> {
     out.extend_from_slice(&rb);
     out.extend_from_slice(&[0x02, sb.len() as u8]);
     out.extend_from_slice(&sb);
-    out.push(1); // SIGHASH_ALL
+    out.push(sighash_type);
     out
 }
 
@@ -491,11 +491,11 @@ impl PreparedDigest {
         }
     }
 
-    fn digest(&self, locktime: u32) -> [u8; 32] {
+    fn digest(&self, locktime: u32, sighash_type: u32) -> [u8; 32] {
         let mut inner = self.hasher.clone();
         inner.update(&self.tail);
         inner.update(locktime.to_le_bytes());
-        inner.update(1u32.to_le_bytes()); // SIGHASH_ALL
+        inner.update(sighash_type.to_le_bytes());
         let once = inner.finalize();
         Sha256::digest(once).into()
     }
@@ -550,11 +550,23 @@ fn prepare_bip143(
     version: i32,
     script: &[u8],
     amount: u64,
+    sighash_type: u32,
 ) -> Result<Vec<PreparedDigest>, String> {
+    if sighash_type != 1 && sighash_type != 0x81 {
+        return Err("PQSB vault signatures require SIGHASH_ALL or SIGHASH_ALL|ANYONECANPAY".into());
+    }
     let mut outpoint = input.txid.to_vec();
     outpoint.extend_from_slice(&input.vout.to_le_bytes());
-    let hash_prevouts = sha256d(&outpoint);
-    let hash_sequence = sha256d(&input.sequence.to_le_bytes());
+    let hash_prevouts: [u8; 32] = if sighash_type & 0x80 != 0 {
+        [0u8; 32]
+    } else {
+        sha256d(&outpoint).try_into().unwrap()
+    };
+    let hash_sequence: [u8; 32] = if sighash_type & 0x80 != 0 {
+        [0u8; 32]
+    } else {
+        sha256d(&input.sequence.to_le_bytes()).try_into().unwrap()
+    };
     let serialized_outputs = outputs
         .iter()
         .flat_map(output_serialize)
@@ -618,7 +630,7 @@ fn scalar_public_key(value: &BigUint) -> Result<Vec<u8>, String> {
         .to_vec())
 }
 
-fn sign_digest(key: &BigUint, digest: &[u8; 32]) -> Result<Vec<u8>, String> {
+fn sign_digest(key: &BigUint, digest: &[u8; 32], sighash_type: u8) -> Result<Vec<u8>, String> {
     let signing = SigningKey::from_bytes((&scalar_bytes(key)?).into())
         .map_err(|_| "invalid PQSB signing key")?;
     let (signature, _) = signing
@@ -626,16 +638,22 @@ fn sign_digest(key: &BigUint, digest: &[u8; 32]) -> Result<Vec<u8>, String> {
         .map_err(|_| "ECDSA signing failed")?;
     let der = signature.to_der();
     let mut out = der.as_bytes().to_vec();
-    out.push(1); // SIGHASH_ALL
+    out.push(sighash_type);
     Ok(out)
 }
 
 fn parse_lock(
     value: &Value,
-) -> Result<(Vec<BigUint>, BigUint, Vec<usize>, usize, Vec<u8>), String> {
+) -> Result<(Vec<BigUint>, BigUint, Vec<usize>, usize, Vec<u8>, u32), String> {
     let lock = value.get("lock").filter(|v| v.is_object()).unwrap_or(value);
     if lock.get("lock").and_then(Value::as_str) != Some("p2wsh-pins") {
         return Err("not a PQSB P2WSH lock".into());
+    }
+    // Locks created before multi-vault signing use SIGHASH_ALL. New locks use
+    // SIGHASH_ALL|ANYONECANPAY so each input remains valid as other vaults sign.
+    let sighash_type = lock.get("sighashType").and_then(Value::as_u64).unwrap_or(1) as u32;
+    if sighash_type != 1 && sighash_type != 0x81 {
+        return Err("PQSB lock has an unsupported signature mode".into());
     }
     let limits = lock
         .get("limits")
@@ -702,7 +720,10 @@ fn parse_lock(
     }
     let pubkey = scalar_public_key(&key)?;
     let r = hex::decode(FIXED_R_HEX).unwrap();
-    let openings: Vec<Vec<u8>> = scalars.iter().map(|s| opening_der(&r, s)).collect();
+    let openings: Vec<Vec<u8>> = scalars
+        .iter()
+        .map(|s| opening_der(&r, s, sighash_type as u8))
+        .collect();
     let commitments: Vec<Vec<u8>> = openings.iter().map(|o| hash160(o)).collect();
     let unique: std::collections::HashSet<Vec<u8>> = commitments.iter().cloned().collect();
     if unique.len() != commitments.len() {
@@ -725,7 +746,7 @@ fn parse_lock(
     if expected != script {
         return Err("PQSB lock secrets do not match its script".into());
     }
-    Ok((scalars, key, limits, pins, script))
+    Ok((scalars, key, limits, pins, script, sighash_type))
 }
 
 fn matches_digest(
@@ -890,6 +911,7 @@ fn witness_items(
     solution: &[(usize, i8)],
     pins: usize,
     script: &[u8],
+    sighash_type: u8,
 ) -> Result<Vec<Vec<u8>>, String> {
     let order = BigUint::parse_bytes(SECP_N_HEX.as_bytes(), 16).unwrap();
     let half = (&order + BigUint::one()) / 2u8;
@@ -920,13 +942,21 @@ fn witness_items(
         if a.is_zero() || b.is_zero() {
             return Err("PQSB selected a zero ECDSA key; retry signing".into());
         }
-        let t_der = opening_der(&r.to_bytes_be(), &folded);
+        let t_der = opening_der(&r.to_bytes_be(), &folded, sighash_type);
         let a_pub = scalar_public_key(&a)?;
         let b_pub = scalar_public_key(&b)?;
-        let opening = opening_der(&hex::decode(FIXED_R_HEX).unwrap(), &scalars[j]);
+        let opening = opening_der(
+            &hex::decode(FIXED_R_HEX).unwrap(),
+            &scalars[j],
+            sighash_type,
+        );
         let mut group = Vec::new();
         if i < pins {
-            let tag_opening = opening_der(&hex::decode(FIXED_R_HEX).unwrap(), &scalars[tags[i]]);
+            let tag_opening = opening_der(
+                &hex::decode(FIXED_R_HEX).unwrap(),
+                &scalars[tags[i]],
+                sighash_type,
+            );
             group.push(Sha256::digest(&tag_opening).to_vec());
         }
         group.push(t_der);
@@ -939,6 +969,7 @@ fn witness_items(
     let mut result = vec![sign_digest(
         key,
         &scalar_digest(digests.last().ok_or("missing final digest")?)?,
+        sighash_type,
     )?];
     for group in groups.iter().rev() {
         result.extend(group.iter().cloned());
@@ -952,28 +983,21 @@ fn scalar_digest(value: &BigUint) -> Result<[u8; 32], String> {
 }
 
 fn sign_spend(value: &Value) -> Result<Value, String> {
-    let (scalars, key, limits, pins, script) =
+    const MAX_MONEY: u64 = 2_100_000_000_000_000;
+    let (scalars, key, limits, pins, script, sighash_type) =
         parse_lock(value.get("lockData").ok_or("lockData is required")?)?;
     let amount = value
         .get("amountSats")
         .and_then(Value::as_u64)
         .ok_or("amountSats is required")?;
-    let expected_txid = value
-        .get("fundingTxid")
-        .and_then(Value::as_str)
-        .ok_or("fundingTxid is required")?
-        .to_ascii_lowercase();
-    if expected_txid.len() != 64 || !expected_txid.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err("fundingTxid must be 32-byte hex".into());
-    }
-    let expected_vout = value
-        .get("fundingVout")
+    let input_index = value
+        .get("inputIndex")
         .and_then(Value::as_u64)
-        .ok_or("fundingVout is required")?;
-    if expected_vout > u32::MAX as u64 {
-        return Err("funding output index is out of range".into());
-    }
-    let expected_vout = expected_vout as u32;
+        .ok_or("inputIndex is required")? as usize;
+    let funding_outputs = value
+        .get("fundingOutputs")
+        .and_then(Value::as_array)
+        .ok_or("fundingOutputs is required")?;
     let tx_hex = value
         .get("txHex")
         .and_then(Value::as_str)
@@ -983,18 +1007,78 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
         return Err("transaction exceeds 200 KB".into());
     }
     let mut tx = BitcoinTx::parse(&raw)?;
-    if tx.inputs.len() != 1 || !(1..=2).contains(&tx.outputs.len()) {
-        return Err("PQSB spend must have one input and one or two outputs".into());
+    if tx.inputs.is_empty()
+        || tx.inputs.len() > 16
+        || tx.inputs.len() != funding_outputs.len()
+        || !(1..=2).contains(&tx.outputs.len())
+        || input_index >= tx.inputs.len()
+    {
+        return Err("PQSB spend has an invalid input or output count".into());
     }
-    if !tx.inputs[0].script_sig.is_empty() || !tx.inputs[0].witness.is_empty() {
-        return Err("transaction input must be unsigned".into());
+    if tx.inputs.len() > 1 && sighash_type != 0x81 {
+        return Err("This legacy PQSB vault can only sign a single-input transaction.".into());
     }
-    let mut txid_le = hex::decode(expected_txid).unwrap();
-    txid_le.reverse();
-    if tx.inputs[0].txid.as_slice() != txid_le || tx.inputs[0].vout != expected_vout {
-        return Err("transaction input does not match the selected PQSB funding output".into());
+    let mut input_total = 0u64;
+    let mut seen_outpoints = std::collections::HashSet::new();
+    for (input, funding) in tx.inputs.iter().zip(funding_outputs) {
+        if !input.script_sig.is_empty() {
+            return Err("PQSB spend inputs must not contain script signatures".into());
+        }
+        let txid = funding
+            .get("txid")
+            .and_then(Value::as_str)
+            .ok_or("funding output txid is required")?
+            .to_ascii_lowercase();
+        if txid.len() != 64 || !txid.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err("funding output txid must be 32-byte hex".into());
+        }
+        let vout = funding
+            .get("vout")
+            .and_then(Value::as_u64)
+            .ok_or("funding output index is required")?;
+        if vout > u32::MAX as u64 {
+            return Err("funding output index is out of range".into());
+        }
+        let amount_sats = funding
+            .get("amountSats")
+            .and_then(Value::as_u64)
+            .ok_or("funding output amount is required")?;
+        if amount_sats == 0 || amount_sats > MAX_MONEY {
+            return Err("funding output amount is out of range".into());
+        }
+        let mut txid_le = hex::decode(&txid).unwrap();
+        txid_le.reverse();
+        if input.txid.as_slice() != txid_le || input.vout != vout as u32 {
+            return Err("transaction inputs do not match the selected PQSB funding outputs".into());
+        }
+        let outpoint_key = format!("{txid}:{vout}");
+        if !seen_outpoints.insert(outpoint_key) {
+            return Err("the same Bitcoin funding output cannot be selected more than once".into());
+        }
+        input_total = input_total
+            .checked_add(amount_sats)
+            .filter(|total| *total <= MAX_MONEY)
+            .ok_or("total funding amount is out of range")?;
     }
-    const MAX_MONEY: u64 = 2_100_000_000_000_000;
+    if funding_outputs[input_index]
+        .get("amountSats")
+        .and_then(Value::as_u64)
+        != Some(amount)
+    {
+        return Err("selected funding amount does not match its vault input".into());
+    }
+    if !tx.inputs[input_index].witness.is_empty() {
+        return Err("selected PQSB input has already been signed".into());
+    }
+    let locktime = tx.locktime;
+    if !(500_000_000..=1_036_870_911).contains(&locktime)
+        || value
+            .get("startLocktime")
+            .and_then(Value::as_u64)
+            .is_some_and(|requested| requested != locktime as u64)
+    {
+        return Err("transaction locktime must be fixed before signing".into());
+    }
     let output_total = tx
         .outputs
         .iter()
@@ -1003,7 +1087,7 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
     if amount == 0
         || amount > MAX_MONEY
         || output_total == 0
-        || output_total >= amount
+        || output_total >= input_total
         || tx
             .outputs
             .iter()
@@ -1056,7 +1140,14 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
     if lock_network.is_some_and(|network| network != request_network) {
         return Err("PQSB lock belongs to a different network".into());
     }
-    let fee = amount - output_total;
+    let fee = input_total - output_total;
+    let requested_fee = value
+        .get("feeSats")
+        .and_then(Value::as_u64)
+        .ok_or("feeSats is required")?;
+    if fee != requested_fee {
+        return Err("transaction fee does not match the reviewed amount".into());
+    }
     let fee_cap = value
         .get("maxFeeSats")
         .and_then(Value::as_u64)
@@ -1078,11 +1169,7 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
         .and_then(Value::as_u64)
         .unwrap_or(1)
         .clamp(1, 0x7fff_ffff);
-    let mut locktime = value
-        .get("startLocktime")
-        .and_then(Value::as_u64)
-        .unwrap_or(500_000_000)
-        .clamp(500_000_000, 1_036_870_911);
+    let locktime = tx.locktime;
     let max_tries = value
         .get("maxTries")
         .and_then(Value::as_u64)
@@ -1090,15 +1177,21 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
         .clamp(1, 2_000_000);
     let mut tries = 0u64;
     while tries < max_tries && sequence <= 0x7fff_ffff {
-        tx.inputs[0].sequence = 0x8000_0000 | sequence as u32;
-        // BIP143 commits to the input sequence; prepare once for this sequence, then
-        // vary locktime without rehashing the large script prefix on every attempt.
-        let prepared = prepare_bip143(&tx.inputs[0], &tx.outputs, tx.version, &script, amount)?;
+        tx.inputs[input_index].sequence = 0x8000_0000 | sequence as u32;
+        // With ANYONECANPAY, each input can search its own sequence independently.
+        let prepared = prepare_bip143(
+            &tx.inputs[input_index],
+            &tx.outputs,
+            tx.version,
+            &script,
+            amount,
+            sighash_type,
+        )?;
         if prepared.len() != limits.len() + 1 {
             return Err("PQSB script has an unexpected number of code separators".into());
         }
-        let first0 = prepared[first + 1].digest(locktime as u32);
-        let first1 = prepared[first].digest(locktime as u32);
+        let first0 = prepared[first + 1].digest(locktime, sighash_type);
+        let first1 = prepared[first].digest(locktime, sighash_type);
         tries += 1;
         if !matches_digest(
             &BigUint::from_bytes_be(&first0),
@@ -1109,10 +1202,9 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
         )
         .is_empty()
         {
-            tx.locktime = locktime as u32;
             let digests: Vec<BigUint> = prepared
                 .iter()
-                .map(|p| BigUint::from_bytes_be(&p.digest(tx.locktime)))
+                .map(|p| BigUint::from_bytes_be(&p.digest(locktime, sighash_type)))
                 .collect();
             let mut candidates: Vec<Vec<(usize, i8)>> = vec![Vec::new(); limits.len()];
             let mut positions: Vec<usize> = (0..limits.len()).collect();
@@ -1133,61 +1225,94 @@ fn sign_spend(value: &Value) -> Result<Value, String> {
             }
             if possible {
                 if let Some(solution) = assign_candidates(&candidates, scalars.len(), pins) {
-                    if let Ok(witness) =
-                        witness_items(&digests, &scalars, &key, &solution, pins, &script)
-                    {
-                        tx.inputs[0].witness = witness;
+                    if let Ok(witness) = witness_items(
+                        &digests,
+                        &scalars,
+                        &key,
+                        &solution,
+                        pins,
+                        &script,
+                        sighash_type as u8,
+                    ) {
+                        tx.inputs[input_index].witness = witness;
                         return Ok(json!({
                             "signedTx": hex::encode(tx.serialize(true)),
                             "txid": tx.txid(),
                             "feeSats": fee,
-                            "sequence": tx.inputs[0].sequence,
-                            "locktime": tx.locktime,
+                            "sighashType": sighash_type,
+                            "sequence": tx.inputs[input_index].sequence,
+                            "locktime": locktime,
                             "tries": tries,
-                            "nextSequence": sequence,
-                            "nextLocktime": locktime + 1,
+                            "nextSequence": sequence.saturating_add(1),
                             "complete": true,
                         }));
                     }
                 }
             }
         }
-        locktime += 1;
-        if locktime > 1_036_870_911 {
-            locktime = 500_000_000;
-            sequence += 1;
-        }
+        sequence += 1;
     }
-    Ok(json!({"complete":false,"tries":tries,"nextSequence":sequence,"nextLocktime":locktime}))
+    Ok(json!({"complete":false,"tries":tries,"nextSequence":sequence}))
 }
 
 fn build_spend(value: &Value) -> Result<Value, String> {
-    let txid = value
-        .get("fundingTxid")
-        .and_then(Value::as_str)
-        .ok_or("fundingTxid is required")?;
-    if txid.len() != 64 || !txid.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err("fundingTxid must be 32-byte hex".into());
+    const MAX_MONEY: u64 = 2_100_000_000_000_000;
+    let funding_outputs = value
+        .get("fundingOutputs")
+        .and_then(Value::as_array)
+        .ok_or("fundingOutputs is required")?;
+    if funding_outputs.is_empty() || funding_outputs.len() > 16 {
+        return Err("a PQSB spend must use between 1 and 16 vault inputs".into());
     }
-    let mut reversed = hex::decode(txid).map_err(|_| "fundingTxid must be hex")?;
-    reversed.reverse();
-    let vout = value
-        .get("fundingVout")
-        .and_then(Value::as_u64)
-        .ok_or("fundingVout is required")?;
-    if vout > u32::MAX as u64 {
-        return Err("funding output index is out of range".into());
+    let mut inputs = Vec::with_capacity(funding_outputs.len());
+    let mut input_total = 0u64;
+    let mut seen_outpoints = std::collections::HashSet::new();
+    for funding in funding_outputs {
+        let txid = funding
+            .get("txid")
+            .and_then(Value::as_str)
+            .ok_or("funding output txid is required")?;
+        if txid.len() != 64 || !txid.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err("funding output txid must be 32-byte hex".into());
+        }
+        let mut reversed = hex::decode(txid).map_err(|_| "funding output txid must be hex")?;
+        reversed.reverse();
+        let vout = funding
+            .get("vout")
+            .and_then(Value::as_u64)
+            .ok_or("funding output index is required")?;
+        if vout > u32::MAX as u64 {
+            return Err("funding output index is out of range".into());
+        }
+        let amount = funding
+            .get("amountSats")
+            .and_then(Value::as_u64)
+            .ok_or("funding output amount is required")?;
+        if amount == 0 || amount > MAX_MONEY {
+            return Err("funding output amount is out of range".into());
+        }
+        if !seen_outpoints.insert(format!("{}:{vout}", txid.to_ascii_lowercase())) {
+            return Err("the same Bitcoin funding output cannot be selected more than once".into());
+        }
+        input_total = input_total
+            .checked_add(amount)
+            .filter(|total| *total <= MAX_MONEY)
+            .ok_or("total funding amount is out of range")?;
+        let mut txid_bytes = [0u8; 32];
+        txid_bytes.copy_from_slice(&reversed);
+        inputs.push(TxInput {
+            txid: txid_bytes,
+            vout: vout as u32,
+            script_sig: Vec::new(),
+            sequence: 0xffff_ffff,
+            witness: Vec::new(),
+        });
     }
-    let amount = value
-        .get("amountSats")
-        .and_then(Value::as_u64)
-        .ok_or("amountSats is required")?;
     let fee = value
         .get("feeSats")
         .and_then(Value::as_u64)
         .ok_or("feeSats is required")?;
-    const MAX_MONEY: u64 = 2_100_000_000_000_000;
-    if amount == 0 || amount > MAX_MONEY || fee == 0 || fee >= amount {
+    if fee == 0 || fee >= input_total || fee > 20_000 {
         return Err("invalid funding amount or fee".into());
     }
     let destination = value
@@ -1207,13 +1332,13 @@ fn build_spend(value: &Value) -> Result<Value, String> {
     let recipient_sats = value
         .get("recipientSats")
         .and_then(Value::as_u64)
-        .unwrap_or_else(|| amount.saturating_sub(fee));
-    if recipient_sats < 546 || recipient_sats > MAX_MONEY || recipient_sats >= amount {
+        .unwrap_or_else(|| input_total.saturating_sub(fee));
+    if recipient_sats < 546 || recipient_sats > MAX_MONEY || recipient_sats >= input_total {
         return Err(
             "recipient amount must leave enough for the network fee and change vault".into(),
         );
     }
-    let change_sats = amount
+    let change_sats = input_total
         .checked_sub(recipient_sats)
         .and_then(|left| left.checked_sub(fee))
         .ok_or("recipient amount and fee exceed the confirmed balance")?;
@@ -1232,7 +1357,7 @@ fn build_spend(value: &Value) -> Result<Value, String> {
             },
         ]
     } else {
-        let send_sats = amount
+        let send_sats = input_total
             .checked_sub(fee)
             .ok_or("fee exceeds confirmed balance")?;
         if send_sats < 546 {
@@ -1243,26 +1368,35 @@ fn build_spend(value: &Value) -> Result<Value, String> {
             script_pubkey: output_script,
         }]
     };
-    let mut txid_bytes = [0u8; 32];
-    txid_bytes.copy_from_slice(&reversed);
+    let locktime = value
+        .get("locktime")
+        .and_then(Value::as_u64)
+        .ok_or("locktime is required")?;
+    if !(500_000_000..=1_036_870_911).contains(&locktime) {
+        return Err("locktime must be a past timestamp in the supported range".into());
+    }
     let tx = BitcoinTx {
         version: 2,
-        inputs: vec![TxInput {
-            txid: txid_bytes,
-            vout: vout as u32,
-            script_sig: Vec::new(),
-            sequence: 0xffff_ffff,
-            witness: Vec::new(),
-        }],
+        inputs,
         outputs,
-        locktime: 0,
+        locktime: locktime as u32,
     };
     Ok(
-        json!({"txHex":hex::encode(tx.serialize(false)),"feeSats":fee,"sendSats":recipient_sats,"changeSats":change_sats,"destination":destination,"changeDestination":change_destination}),
+        json!({"txHex":hex::encode(tx.serialize(false)),"feeSats":fee,"sendSats":recipient_sats,"changeSats":change_sats,"inputTotalSats":input_total,"inputCount":tx.inputs.len(),"destination":destination,"changeDestination":change_destination}),
     )
 }
 
-fn create_lock(bits: u64, network_id: &str, entropy: &[u8]) -> Result<Value, String> {
+fn create_lock(
+    bits: u64,
+    network_id: &str,
+    entropy: &[u8],
+    signature_version: u64,
+) -> Result<Value, String> {
+    let sighash_type: u8 = match signature_version {
+        1 => 1,
+        2 => 0x81,
+        _ => return Err("unsupported PQSB signature version".into()),
+    };
     let limits = limits_for(bits).ok_or("unsupported PQSB level")?;
     let (n, pins) = level(bits).ok_or("unsupported PQSB level")?;
     let python_network = match network_id {
@@ -1307,7 +1441,7 @@ fn create_lock(bits: u64, network_id: &str, entropy: &[u8]) -> Result<Value, Str
     let r = hex::decode(FIXED_R_HEX).expect("fixed signature scalar is valid hex");
     let openings: Vec<Vec<u8>> = scalars
         .iter()
-        .map(|scalar| opening_der(&r, scalar))
+        .map(|scalar| opening_der(&r, scalar, sighash_type))
         .collect();
     let commitments: Vec<Vec<u8>> = openings.iter().map(|opening| hash160(opening)).collect();
     let script = p2wsh_pins_script(&commitments, pubkey.as_bytes(), &limits, pins)?;
@@ -1317,12 +1451,16 @@ fn create_lock(bits: u64, network_id: &str, entropy: &[u8]) -> Result<Value, Str
         "network": python_network,
         "limits": limits,
         "pins": pins,
+        "signatureVersion": signature_version,
+        "sighashType": sighash_type,
         "scalars": scalars.iter().map(padded_hex).collect::<Vec<_>>(),
         "key": padded_hex(&key),
         "script": hex::encode(&script),
         "spent_by": Value::Null,
     });
-    Ok(json!({ "address": address, "level": bits, "networkId": network_id, "lock": lock }))
+    Ok(
+        json!({ "address": address, "level": bits, "networkId": network_id, "signatureVersion": signature_version, "lock": lock }),
+    )
 }
 
 fn push(out: &mut Vec<u8>, data: &[u8]) -> Result<(), String> {
@@ -1533,7 +1671,11 @@ fn process_request(value: &Value) -> Result<Value, String> {
                     .ok_or("entropy is required")?,
             )
             .map_err(|_| "entropy must be hex".to_string())?;
-            create_lock(bits, network_id, &entropy)
+            let signature_version = value
+                .get("signatureVersion")
+                .and_then(Value::as_u64)
+                .unwrap_or(2);
+            create_lock(bits, network_id, &entropy, signature_version)
         }
         "sign-spend" => sign_spend(value),
         "build-spend" => build_spend(value),
