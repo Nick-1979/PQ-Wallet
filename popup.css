@@ -258,6 +258,8 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 .receive-warning strong { color: #c9c7e3; }
 #receive-status:empty { display: none; }
 .flow-view { position: relative; padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 14px; overflow-x: hidden; overflow-y: auto; background: #0b0b14; color: #f4f4fb; }
+.flow-view:not([hidden]) { animation: flow-page-enter 180ms ease-out both; }
+@keyframes flow-page-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 .receive-view { padding: 12px 20px 16px; gap: 10px; overflow: hidden; }
 .flow-topbar { min-height: 44px; flex: 0 0 44px; display: grid; grid-template-columns: 44px 1fr 108px; align-items: center; gap: 8px; }
 .flow-topbar h1 { margin: 0; color: #f4f4fb; font-size: 17px; font-weight: 600; text-align: center; }
@@ -412,6 +414,10 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 #send-view[data-step="4"] .send-step-labels span:nth-child(4) { color: #c9cae0; }
 #send-view[data-stage="broadcast"] .send-step-bars i { background: #35cf9b; }
 .send-stage-pane { min-height: 0; flex: 1 1 auto; display: flex; flex-direction: column; }
+.send-step-enter-forward { animation: send-step-enter-forward 180ms ease-out both; }
+.send-step-enter-backward { animation: send-step-enter-backward 180ms ease-out both; }
+@keyframes send-step-enter-forward { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes send-step-enter-backward { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: translateX(0); } }
 .send-stage-scroll { min-height: 0; flex: 1 1 auto; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 1px 2px 6px; scrollbar-width: thin; scrollbar-color: #36354b transparent; }
 .send-stage-heading { display: flex; flex-direction: column; gap: 4px; }
 .send-stage-heading h2 { margin: 0; color: #f4f4fb; font-size: 22px; line-height: 1.2; letter-spacing: -.025em; }
@@ -1028,3 +1034,4 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 .drawer-password-card input{height:46px;padding:0 14px;border:1px solid #ffffff17;border-radius:12px;color:#f4f3ff;background:#0e0d1a;font:14px Inter,system-ui,sans-serif;outline:none}
 .drawer-password-card input:focus{border-color:#818cf8}
 @media(prefers-reduced-motion:reduce){.drawer-screen{animation:none}}
+@media(prefers-reduced-motion:reduce){.flow-view:not([hidden]),.send-step-enter-forward,.send-step-enter-backward{animation:none}}

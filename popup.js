@@ -1282,7 +1282,22 @@ function openCreate() {
   byId('create-dialog').showModal();
 }
 
+function animateSendStep(direction) {
+  const targets = ['send-recipient-section', 'send-amount-panel', 'send-summary', 'signing-progress', 'sent-result']
+    .map(byId);
+  for (const target of targets) {
+    target.classList.remove('send-step-enter-forward', 'send-step-enter-backward');
+  }
+  const activeTargets = targets.filter((target) => !target.hidden);
+  requestAnimationFrame(() => {
+    for (const target of activeTargets) target.classList.add(`send-step-enter-${direction}`);
+  });
+}
+
 function setStage(stage) {
+  const sendView = byId('send-view');
+  const previousStep = Number(sendView.dataset.step || 0);
+  const shouldAnimateStep = !sendView.hidden && previousStep > 0;
   if (stage !== 'recipient' && recipientMode === 'scanning') {
     stopQrCamera();
     recipientMode = 'entry';
@@ -1324,6 +1339,13 @@ function setStage(stage) {
   if (stage === 'search') renderTryCounter(currentSpend?.tries || 0);
   byId('send-error').hidden = ['search', 'submitting'].includes(stage);
   byId('cancel-spend').hidden = stage !== 'search';
+  if (shouldAnimateStep && step !== previousStep) {
+    animateSendStep(step > previousStep ? 'forward' : 'backward');
+  } else {
+    for (const id of ['send-recipient-section', 'send-amount-panel', 'send-summary', 'signing-progress', 'sent-result']) {
+      byId(id).classList.remove('send-step-enter-forward', 'send-step-enter-backward');
+    }
+  }
 }
 
 function compactSizeLength(value) {
