@@ -1,8 +1,8 @@
-# PQ Wallet keyring v1
+# Poqum Wallet keyring v1
 
 ## Secret storage
 
-On wallet creation, PQ Wallet validates the 24-word BIP39 phrase and derives its 64-byte BIP39 seed with the empty BIP39 passphrase. The phrase is cleared from the popup after password creation. The seed is stored only inside the wallet's AES-256-GCM ciphertext; the password-derived key uses PBKDF2-HMAC-SHA-256 with 600,000 iterations. The encrypted payload also stores the vault map and the next derivation index.
+On wallet creation, Poqum Wallet validates the 24-word BIP39 phrase and derives its 64-byte BIP39 seed with the empty BIP39 passphrase. The phrase is cleared from the popup after password creation. The seed is stored only inside the wallet's AES-256-GCM ciphertext; the password-derived key uses PBKDF2-HMAC-SHA-256 with 600,000 iterations. The encrypted payload also stores the vault map and the next derivation index.
 
 ## PQSB vault derivation
 
@@ -17,13 +17,13 @@ m/10016'/coinType'/networkIndex'/level'/index'
 | Bitcoin mainnet | 0 | 0 |
 | Testnet 4 | 1 | 4 |
 
-`10016'` is PQ Wallet's application-specific purpose. The level is the selected PQSB security level. The encrypted wallet stores a monotonically increasing index; each lock record stores its path, derivation version, network, and level. The index is reserved inside the same serialized wallet update as lock creation so concurrent creates cannot reuse it. Unsuccessful lock creation does not commit the index.
+`10016'` is Poqum Wallet's application-specific purpose. The level is the selected PQSB security level. The encrypted wallet stores a monotonically increasing index; each lock record stores its path, derivation version, network, and level. The index is reserved inside the same serialized wallet update as lock creation so concurrent creates cannot reuse it. Unsuccessful lock creation does not commit the index.
 
-This is a PQ Wallet derivation convention, not a standardized Bitcoin address path. The phrase is not compatible with another wallet's derivation scheme. Any future path changes must use a new derivation version and preserve v1 recovery.
+This is a Poqum Wallet derivation convention, not a standardized Bitcoin address path. The phrase is not compatible with another wallet's derivation scheme. Any future path changes must use a new derivation version and preserve v1 recovery.
 
 ## Existing vaults and backup
 
-Wallets created before the keyring format keep their existing lock records. When unlocked, the extension asks to attach a recovery phrase for future locks. Those older random locks are not derivable from the newly attached phrase; keep the encrypted PQ Wallet backup for them. The encrypted backup continues to include the full lock files needed to spend those vaults.
+Wallets created before the keyring format keep their existing lock records. When unlocked, the extension asks to attach a recovery phrase for future locks. Those older random locks are not derivable from the newly attached phrase; keep the encrypted Poqum Wallet backup for them. The encrypted backup continues to include the full lock files needed to spend those vaults.
 
 The recovery phrase can restore the keyring on a fresh profile. The extension scans derived addresses on Mainnet and Testnet 4 for existing vaults. Encrypted backups can also restore saved vault records.
 

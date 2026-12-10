@@ -1,8 +1,8 @@
-# PQ Wallet
+# Poqum Wallet
 
-PQ Wallet is a browser extension for creating and managing Bitcoin vaults that
-use PQSB, a post-quantum signature scheme. The extension includes a Rust engine
-compiled to WebAssembly.
+Poqum Wallet is a browser extension for creating and managing **Post-Quantum
+Bitcoin Vaults**. It uses PQSB signatures and includes a Rust engine compiled
+to WebAssembly.
 
 ## Features
 
@@ -58,7 +58,7 @@ npm run test:client
 
 Wallet data is encrypted locally with AES-256-GCM. The encryption key is
 derived from the wallet password with PBKDF2-SHA-256. Keep the recovery phrase
-and encrypted backups safe. PQ Wallet cannot recover a forgotten password.
+and encrypted backups safe. Poqum Wallet cannot recover a forgotten password.
 
 Balance, UTXO, and fee lookups use Mempool.space. Recovery searches also use
 Blockstream Esplora as a fallback. Both services can see queried addresses and

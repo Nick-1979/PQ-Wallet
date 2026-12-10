@@ -147,7 +147,7 @@ function parseBitcoinPaymentCode(rawValue) {
   const parameters = new URLSearchParams(queryParts.join('?'));
   for (const key of parameters.keys()) {
     if (key.toLowerCase().startsWith('req-') && !['req-network'].includes(key.toLowerCase())) {
-      throw new Error('This Bitcoin payment link has a required option PQ Wallet does not support.');
+      throw new Error('This Bitcoin payment link has a required option Poqum Wallet does not support.');
     }
   }
   let amountSats = null;
@@ -1637,7 +1637,7 @@ byId('switch-side-panel').addEventListener('click', async () => {
     if (!tab?.windowId) throw new Error('Could not find the active browser window.');
     await chrome.sidePanel.open({ windowId: tab.windowId });
   } catch (error) {
-    console.error('Could not open the PQ Wallet side panel.', error);
+    console.error('Could not open the Poqum Wallet side panel.', error);
     showBalanceStatus('Could not open the side panel. Try again from a regular browser tab.');
   }
 });
@@ -2162,7 +2162,7 @@ byId('create-wallet-password').addEventListener('click', async () => {
   } catch (error) {
     if (walletCreated) {
       showSecurity('unlock');
-      byId('unlock-error').textContent = `Wallet encrypted. Reopen PQ Wallet to continue. ${error instanceof Error ? error.message : ''}`.trim();
+      byId('unlock-error').textContent = `Wallet encrypted. Reopen Poqum Wallet to continue. ${error instanceof Error ? error.message : ''}`.trim();
       byId('unlock-error').hidden = false;
       return;
     }

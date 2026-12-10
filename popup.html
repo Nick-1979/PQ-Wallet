@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>PQ Wallet</title>
+    <title>Poqum Wallet</title>
     <link rel="icon" href="icons/pq-owl-app-icon-dark.svg" type="image/svg+xml">
     <script src="popup-surface.js"></script>
     <link rel="stylesheet" href="fonts/fonts.css">
@@ -21,15 +21,15 @@
         <button id="seed-continue" class="security-primary" type="button" disabled><span>Continue</span></button>
       </section>
       <section id="password-setup" class="security-panel" hidden>
-        <div class="security-hero"><span class="security-mark"><img src="icons/pq-owl-app-icon-dark.svg" alt=""></span><h1 id="security-title">Protect your wallet</h1><p id="setup-description">This password locks PQ Wallet on this device.</p></div>
+        <div class="security-hero"><span class="security-mark"><img src="icons/pq-owl-app-icon-dark.svg" alt=""></span><h1 id="security-title">Protect your wallet</h1><p id="setup-description">This password locks Poqum Wallet on this device.</p></div>
         <div class="security-field"><label for="setup-password">Password</label><div class="security-input"><input id="setup-password" type="password" autocomplete="new-password" placeholder="Create a password"><button type="button" class="password-visibility" data-password-target="setup-password" aria-label="Show password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div><div class="password-strength" aria-label="Password strength"><i></i><i></i><i></i><i></i><span id="password-strength-label"></span></div><p id="password-guidance" class="security-hint">Use 8+ characters with upper and lower case letters and a number or symbol.</p></div>
         <div class="security-field"><label for="confirm-password">Confirm password</label><div class="security-input"><input id="confirm-password" type="password" autocomplete="new-password" placeholder="Repeat your password"></div><p id="password-match" class="security-hint" aria-live="polite"></p></div>
-        <label class="security-ack"><input id="password-ack" type="checkbox"><span>I understand PQ Wallet can’t reset this password.</span></label>
+        <label class="security-ack"><input id="password-ack" type="checkbox"><span>I understand Poqum Wallet can’t reset this password.</span></label>
         <p id="setup-error" class="security-error" role="alert" hidden></p>
         <button id="create-wallet-password" class="security-primary" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>Create password</span></button>
       </section>
       <section id="password-unlock" class="security-panel unlock-panel" hidden>
-        <div class="security-hero"><span class="security-mark"><video class="security-logo-animation" autoplay muted playsinline aria-hidden="true" poster="icons/pq-owl-app-icon-dark.svg"><source src="icons/pq-logo-build.webm" type="video/webm"></video></span><h1 id="unlock-title">Welcome back</h1><p>Enter your password to unlock PQ Wallet.</p></div>
+        <div class="security-hero"><span class="security-mark"><video class="security-logo-animation" autoplay muted playsinline aria-hidden="true" poster="icons/pq-owl-app-icon-dark.svg"><source src="icons/pq-logo-build.webm" type="video/webm"></video></span><h1 id="unlock-title">Welcome back</h1><p>Enter your password to unlock Poqum Wallet.</p></div>
         <div id="unlock-password-field" class="security-field"><label for="unlock-password">Password</label><div class="security-input"><input id="unlock-password" type="password" autocomplete="current-password" placeholder="Password"><button type="button" class="password-visibility" data-password-target="unlock-password" aria-label="Show password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
         <p id="unlock-error" class="security-error unlock-error" role="alert" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg><span></span></p>
         <button id="unlock-wallet" class="security-primary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.5-2"/></svg><span>Unlock wallet</span></button>
@@ -39,18 +39,18 @@
         <div class="security-success-content">
           <span class="security-success-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
           <h1 id="password-success-title">Wallet protected</h1>
-          <p>You’ll use this password to unlock PQ Wallet.</p>
+          <p>You’ll use this password to unlock Poqum Wallet.</p>
         </div>
         <p id="success-error" class="security-error" role="alert" hidden></p>
         <button id="open-wallet-after-setup" class="security-primary" type="button"><span>Open wallet</span></button>
       </section>
       <dialog id="forgot-password-dialog" class="security-dialog" aria-labelledby="forgot-password-title" aria-describedby="forgot-password-copy">
-        <div class="security-dialog-mark" aria-hidden="true"></div><h2 id="forgot-password-title">Forgot your password?</h2><p id="forgot-password-copy">PQ Wallet can’t reset it for you. You can erase this wallet from the device and restore it with your recovery phrase.</p><button id="forgot-password-erase" class="security-dialog-danger" type="button">Erase wallet and restore</button><button id="forgot-password-close" class="security-dialog-cancel" type="button">Cancel</button>
+        <div class="security-dialog-mark" aria-hidden="true"></div><h2 id="forgot-password-title">Forgot your password?</h2><p id="forgot-password-copy">Poqum Wallet can’t reset it for you. You can erase this wallet from the device and restore it with your recovery phrase.</p><button id="forgot-password-erase" class="security-dialog-danger" type="button">Erase wallet and restore</button><button id="forgot-password-close" class="security-dialog-cancel" type="button">Cancel</button>
       </dialog>
     </section>
     <section id="home-view" class="app-view home-view" hidden>
     <header class="topbar">
-      <a class="brand" href="#home" aria-label="PQ Wallet home"><img class="brand-icon" src="icons/pq-owl-app-icon-dark.svg" alt=""><strong>PQ Wallet</strong></a>
+      <a class="brand" href="#home" aria-label="Poqum Wallet home"><img class="brand-icon" src="icons/pq-owl-app-icon-dark.svg" alt=""><strong>Poqum Wallet</strong></a>
       <div class="topbar-actions">
         <label class="network-select"><span class="visually-hidden">Bitcoin network</span><i class="network-dot" aria-hidden="true"></i>
           <select id="network" aria-label="Choose Bitcoin network">
@@ -102,7 +102,7 @@
           <header class="drawer-subpage-header"><button class="drawer-back" type="button" aria-label="Back to menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><strong>Backup &amp; restore</strong></header>
           <div class="drawer-scroll-list drawer-backup-scroll">
             <section class="drawer-card">
-              <div><strong>Create encrypted backup</strong><p>Saves your vault keys and settings in one file. PQ Wallet doesn’t store the passphrase.</p></div>
+              <div><strong>Create encrypted backup</strong><p>Saves your vault keys and settings in one file. Poqum Wallet doesn’t store the passphrase.</p></div>
               <div id="drawer-backup-form" class="drawer-backup-form">
                 <input id="drawer-backup-passphrase" type="password" autocomplete="new-password" placeholder="Passphrase (12+ characters)" aria-label="Backup passphrase">
                 <input id="drawer-backup-confirm" type="password" autocomplete="new-password" placeholder="Confirm passphrase" aria-label="Confirm backup passphrase">

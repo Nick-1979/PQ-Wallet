@@ -14,7 +14,7 @@ async function requestCamera() {
     await chrome.storage.local.set({ 'pq-wallet-camera-permission-ready': true });
     await chrome.storage.local.remove('pq-wallet-camera-permission-pending');
     chrome.runtime.sendMessage({ type: 'pq-wallet:camera-permission-granted' }).catch(() => {});
-    status.textContent = 'Camera access is ready. Returning to PQ Wallet…';
+    status.textContent = 'Camera access is ready. Returning to Poqum Wallet…';
     setTimeout(() => window.close(), 350);
   } catch (error) {
     await chrome.storage.local.remove('pq-wallet-camera-permission-pending');

@@ -72,8 +72,8 @@ function showStep(index) {
     byId('ready-title-leading').textContent = importFlow ? 'Welcome' : 'You’re';
     byId('ready-title-em').textContent = importFlow ? 'back.' : 'in.';
     byId('ready-subtitle').textContent = importFlow
-      ? 'Your wallet is restored with your recovered keys and saved vaults. Pin PQ Wallet to your toolbar so it’s always one click away.'
-      : 'Your wallet is created and your phrase is backed up. Pin PQ Wallet to your toolbar so it’s always one click away.';
+      ? 'Your wallet is restored with your recovered keys and saved vaults. Pin Poqum Wallet to your toolbar so it’s always one click away.'
+      : 'Your wallet is created and your phrase is backed up. Pin Poqum Wallet to your toolbar so it’s always one click away.';
   }
   byId(screens[index]).scrollIntoView({ block: 'nearest' });
   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -684,7 +684,7 @@ byId('restore-json-password-continue').addEventListener('click', async () => {
   try {
     if (file.size > 50 * 1024 * 1024) throw new Error('Backup file is too large.');
     const backup = JSON.parse(await file.text());
-    if (backup.format !== 'pq-wallet-encrypted-backup' || backup.version !== 1 || backup.kdf?.name !== 'PBKDF2' || backup.kdf?.hash !== 'SHA-256' || backup.cipher?.name !== 'AES-GCM') throw new Error('This is not a supported PQ Wallet backup.');
+    if (backup.format !== 'pq-wallet-encrypted-backup' || backup.version !== 1 || backup.kdf?.name !== 'PBKDF2' || backup.kdf?.hash !== 'SHA-256' || backup.cipher?.name !== 'AES-GCM') throw new Error('This is not a supported Poqum Wallet backup.');
     const iterations = Number(backup.kdf.iterations);
     if (!Number.isInteger(iterations) || iterations < 100_000 || iterations > 1_000_000) throw new Error('Backup uses an unsupported key-derivation setting.');
     const salt = Uint8Array.from(atob(backup.kdf.salt), (c) => c.charCodeAt(0));

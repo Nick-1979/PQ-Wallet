@@ -108,7 +108,7 @@ async function deriveWalletKey(passphrase, salt, usages) {
 async function sessionPassphrase() {
   if (cachedPassphrase) return cachedPassphrase;
   const session = await chrome.storage.session.get(SESSION_KEY);
-  if (typeof session[SESSION_KEY] !== 'string' || !session[SESSION_KEY]) throw new Error('Unlock PQ Wallet to continue.');
+  if (typeof session[SESSION_KEY] !== 'string' || !session[SESSION_KEY]) throw new Error('Unlock Poqum Wallet to continue.');
   cachedPassphrase = session[SESSION_KEY];
   return cachedPassphrase;
 }
@@ -498,7 +498,7 @@ async function scanRecoveryIndex(message) {
   const index = Number(message.index);
   if (!Number.isSafeInteger(index) || index < 0 || index >= RECOVERY_SCAN_MAX_INDEX) throw new Error('Recovery search reached its safe index limit. Import a backup file to recover older vaults.');
   const wallet = await readWallet();
-  if (!wallet.seed) throw new Error('This wallet keyring is missing. Import a PQ Wallet backup to restore existing vaults.');
+  if (!wallet.seed) throw new Error('This wallet keyring is missing. Import a Poqum Wallet backup to restore existing vaults.');
   const stored = await chrome.storage.local.get([RECOVERY_NETWORK_KEY, RECOVERY_LEVEL_KEY]);
   const preferredNetwork = RECOVERY_NETWORKS.includes(stored[RECOVERY_NETWORK_KEY]) ? stored[RECOVERY_NETWORK_KEY] : 'testnet4';
   const preferredLevel = RECOVERY_LEVELS.includes(Number(stored[RECOVERY_LEVEL_KEY])) ? Number(stored[RECOVERY_LEVEL_KEY]) : 72;

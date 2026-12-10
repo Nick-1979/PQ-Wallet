@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#09080f">
-    <title>Welcome to PQ Wallet</title>
+    <title>Welcome to Poqum Wallet</title>
     <link rel="icon" href="icons/pq-owl-app-icon-dark.svg" type="image/svg+xml">
     <link rel="stylesheet" href="fonts/fonts.css">
     <link rel="stylesheet" href="onboarding.css">
@@ -13,9 +13,9 @@
     <main id="onboarding-app" class="onboarding-app">
       <div class="onboarding-backdrop" aria-hidden="true"></div>
       <header class="onboarding-topbar">
-        <a class="onboarding-brand" href="#welcome" aria-label="PQ Wallet onboarding">
+        <a class="onboarding-brand" href="#welcome" aria-label="Poqum Wallet onboarding">
           <span class="brand-mark"><img src="icons/pq-owl-mark.svg" alt=""></span>
-          <span>PQ Wallet</span>
+          <span>Poqum Wallet</span>
         </a>
         <nav id="step-nav" class="step-nav" aria-label="Wallet setup progress"></nav>
         <span class="topbar-balance" aria-hidden="true"></span>
@@ -42,8 +42,8 @@
       </section>
 
       <section id="restore-choice-screen" class="design-screen restore-screen" hidden aria-labelledby="restore-choice-title">
-        <div class="screen-column restore-copy"><div class="eyebrow">02 — Welcome back</div><h1 id="restore-choice-title" class="display-title smaller-title">Bring your wallet <em>home.</em></h1><p class="screen-subtitle">Restore it with your 24-word phrase, or from a backup file you exported from PQ Wallet.</p><div class="restore-back-row"><button id="restore-choice-back" class="text-link" type="button">Back</button></div></div>
-        <div class="restore-options"><button id="restore-by-phrase" class="backup-method restore-option" type="button"><span class="restore-option-icon serif">24</span><span><strong>Use my recovery phrase</strong><small>Type your 24 words in order.</small></span><b aria-hidden="true">→</b></button><button id="restore-by-file" class="backup-method restore-option" type="button"><span class="restore-option-icon mono-label">.json</span><span><strong>Import a backup file</strong><small>A password-protected PQ Wallet backup, with your vaults inside.</small></span><b aria-hidden="true">→</b></button></div>
+        <div class="screen-column restore-copy"><div class="eyebrow">02 — Welcome back</div><h1 id="restore-choice-title" class="display-title smaller-title">Bring your wallet <em>home.</em></h1><p class="screen-subtitle">Restore it with your 24-word phrase, or from a backup file you exported from Poqum Wallet.</p><div class="restore-back-row"><button id="restore-choice-back" class="text-link" type="button">Back</button></div></div>
+        <div class="restore-options"><button id="restore-by-phrase" class="backup-method restore-option" type="button"><span class="restore-option-icon serif">24</span><span><strong>Use my recovery phrase</strong><small>Type your 24 words in order.</small></span><b aria-hidden="true">→</b></button><button id="restore-by-file" class="backup-method restore-option" type="button"><span class="restore-option-icon mono-label">.json</span><span><strong>Import a backup file</strong><small>A password-protected Poqum Wallet backup, with your vaults inside.</small></span><b aria-hidden="true">→</b></button></div>
       </section>
 
       <section id="restore-phrase-screen" class="design-screen restore-screen" hidden aria-labelledby="restore-phrase-title">
@@ -52,7 +52,7 @@
       </section>
 
       <section id="restore-json-screen" class="design-screen restore-screen" hidden aria-labelledby="restore-json-title">
-        <div class="screen-column restore-copy"><div class="eyebrow">02 — Backup file</div><h1 id="restore-json-title" class="display-title smaller-title">Drop your <em>backup.</em></h1><p class="screen-subtitle">Choose the .json file you exported from PQ Wallet. It never leaves this device.</p><p id="restore-json-error" class="password-step-error" role="alert" hidden></p><div class="stage-actions"><button id="restore-json-continue" class="cream-button" type="button" disabled>Continue <span>→</span></button><button class="text-link restore-back" type="button">Back</button></div></div>
+        <div class="screen-column restore-copy"><div class="eyebrow">02 — Backup file</div><h1 id="restore-json-title" class="display-title smaller-title">Drop your <em>backup.</em></h1><p class="screen-subtitle">Choose the .json file you exported from Poqum Wallet. It never leaves this device.</p><p id="restore-json-error" class="password-step-error" role="alert" hidden></p><div class="stage-actions"><button id="restore-json-continue" class="cream-button" type="button" disabled>Continue <span>→</span></button><button class="text-link restore-back" type="button">Back</button></div></div>
         <div class="restore-file-panel">
           <label id="restore-file-drop" class="restore-file-drop" for="restore-file">
             <input id="restore-file" type="file" accept=".json,application/json" hidden>
@@ -91,8 +91,8 @@
         <div class="screen-column password-step-copy">
           <div id="password-eyebrow" class="eyebrow">02 — Protect it</div>
           <h1 id="password-title" class="display-title smaller-title">Lock it with a <em>password.</em></h1>
-          <p class="screen-subtitle">This password unlocks PQ Wallet on this device. It stays on this device.</p>
-          <p id="restore-network-notice" class="restore-network-notice" hidden>PQ Wallet checks derived addresses with Mempool.space to find your vaults.</p>
+          <p class="screen-subtitle">This password unlocks Poqum Wallet on this device. It stays on this device.</p>
+          <p id="restore-network-notice" class="restore-network-notice" hidden>Poqum Wallet checks derived addresses with Mempool.space to find your vaults.</p>
           <div class="stage-actions">
             <button id="password-continue" class="cream-button" type="button" disabled>Continue <span aria-hidden="true">→</span></button>
             <button id="password-back" class="text-link" type="button">Back</button>
@@ -112,7 +112,7 @@
           </div>
           <button id="password-understood" class="design-checkbox" type="button" aria-pressed="false">
             <span class="checkbox-square"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
-            <span>I understand PQ Wallet can’t reset this password.</span>
+            <span>I understand Poqum Wallet can’t reset this password.</span>
           </button>
           <p id="password-error" class="password-step-error" role="alert" hidden></p>
         </div>
@@ -194,20 +194,20 @@
         <div class="screen-column ready-copy">
           <div id="ready-eyebrow" class="eyebrow">06 — Ready</div>
           <h1 id="ready-title" class="display-title ready-title"><span id="ready-title-leading">You’re</span> <em id="ready-title-em">in.</em></h1>
-          <p id="ready-subtitle" class="screen-subtitle">Your wallet is created and your phrase is backed up. Pin PQ Wallet to your toolbar so it’s always one click away.</p>
+          <p id="ready-subtitle" class="screen-subtitle">Your wallet is created and your phrase is backed up. Pin Poqum Wallet to your toolbar so it’s always one click away.</p>
           <p class="ready-caption">YOU CAN CLOSE THIS TAB WHEN YOU’RE DONE.</p>
         </div>
         <div class="ready-art-column">
           <div class="pin-guide">
             <div class="pin-browser-card">
               <div class="browser-dots"><i></i><i></i><i></i></div>
-              <div class="browser-address mono">welcome · PQ Wallet</div>
+              <div class="browser-address mono">welcome · Poqum Wallet</div>
               <div class="browser-extension-icon" title="Extensions"><svg viewBox="0 0 24 24"><path d="M14 4h3a1 1 0 0 1 1 1v3a2 2 0 1 1 0 4v3a1 1 0 0 1-1 1h-3a2 2 0 1 0-4 0H7a1 1 0 0 1-1-1v-3a2 2 0 1 0 0-4V5a1 1 0 0 1 1-1h3a2 2 0 1 1 4 0z"/></svg></div>
-              <a id="open-wallet-icon" class="browser-wallet-icon" href="#wallet" aria-label="Open PQ Wallet"><img src="icons/pq-owl-mark.svg" alt=""></a>
+              <a id="open-wallet-icon" class="browser-wallet-icon" href="#wallet" aria-label="Open Poqum Wallet"><img src="icons/pq-owl-mark.svg" alt=""></a>
             </div>
             <div class="pin-steps">
               <div><span>01</span>Click the puzzle icon</div>
-              <div><span>02</span>Pin PQ Wallet</div>
+              <div><span>02</span>Pin Poqum Wallet</div>
               <div class="current"><span>03</span>Click its icon to open your wallet</div>
             </div>
           </div>
@@ -218,7 +218,7 @@
     </main>
 
     <section id="print-card" class="print-card" aria-label="Printable blank recovery card" hidden>
-      <header><span>PQ WALLET</span><span>RECOVERY PHRASE · 24 WORDS</span></header>
+      <header><span>POQUM WALLET</span><span>RECOVERY PHRASE · 24 WORDS</span></header>
       <p>Write each word in order. Keep this card somewhere private and secure.</p>
       <ol id="print-word-blanks"></ol>
       <footer>Anyone with these words can spend the bitcoin in this wallet.</footer>

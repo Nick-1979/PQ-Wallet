@@ -160,7 +160,7 @@ async function createBackup() {
 function validatePayload(payload) {
   if (!payload || payload.format !== PAYLOAD_FORMAT || payload.version !== BACKUP_VERSION
     || !payload.locks || typeof payload.locks !== 'object' || Array.isArray(payload.locks)) {
-    throw new Error('This file is not a supported PQ Wallet backup.');
+    throw new Error('This file is not a supported Poqum Wallet backup.');
   }
   const records = Object.values(payload.locks);
   if (records.length > 10_000) throw new Error('Backup contains too many vault records.');
@@ -185,13 +185,13 @@ function validatePayload(payload) {
 async function importBackup() {
   const file = document.getElementById('backup-file').files?.[0];
   const passphrase = document.getElementById('import-passphrase').value;
-  if (!file) throw new Error('Choose a PQ Wallet backup file first.');
+  if (!file) throw new Error('Choose a Poqum Wallet backup file first.');
   if (!passphrase) throw new Error('Enter the backup passphrase.');
   if (file.size > 50 * 1024 * 1024) throw new Error('Backup file is too large to import.');
   const backup = JSON.parse(await file.text());
   if (!backup || backup.format !== BACKUP_FORMAT || backup.version !== BACKUP_VERSION
     || backup.kdf?.name !== 'PBKDF2' || backup.kdf?.hash !== 'SHA-256'
-    || backup.cipher?.name !== 'AES-GCM') throw new Error('This file is not a supported encrypted PQ Wallet backup.');
+    || backup.cipher?.name !== 'AES-GCM') throw new Error('This file is not a supported encrypted Poqum Wallet backup.');
   const iterations = Number(backup.kdf.iterations);
   if (!Number.isInteger(iterations) || iterations < 100_000 || iterations > 1_000_000) throw new Error('Backup uses an unsupported key-derivation setting.');
   const salt = base64ToBytes(backup.kdf.salt);
