@@ -68,7 +68,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .security-text-button:hover { color: #d7d5f0; }
 .security-footnote { margin: auto 0 0; padding-top: 2px; color: #77758e; font-size: 10px; line-height: 1.45; text-align: center; }
 .unlock-panel { justify-content: center; padding-top: 20px; padding-bottom: 24px; }
-.security-dialog { width: 100%; max-width: none; margin: auto 0 0; padding: 12px 20px 22px; border: 1px solid #34324f; border-bottom: 0; border-radius: 22px 22px 0 0; color: #f4f3ff; background: #151421; box-shadow: 0 -12px 50px #0008; }
+.security-dialog { position: fixed; top: auto; right: auto; bottom: 0; left: 50%; width: min(380px, 100vw); max-width: none; margin: 0; padding: 12px 20px 22px; transform: translateX(-50%); border: 1px solid #34324f; border-bottom: 0; border-radius: 22px 22px 0 0; color: #f4f3ff; background: #151421; box-shadow: 0 -12px 50px #0008; }
+html.fullscreen .security-dialog { left: 50%; width: min(380px, 100vw); transform: translateX(-50%); }
+html.sidepanel .security-dialog { left: 0; width: min(380px, 100vw); transform: none; }
 .security-dialog::backdrop { background: #05040dcc; }
 .security-dialog-mark { width: 40px; height: 4px; margin: 0 auto 13px; border-radius: 3px; background: #33334f; }
 .security-dialog h2 { margin: 0; font-size: 18px; }
