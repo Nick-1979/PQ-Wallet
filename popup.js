@@ -1815,7 +1815,17 @@ byId('settings-open').addEventListener('click', () => { settingsDrawer.inert = f
 byId('drawer-close').addEventListener('click', closeSettingsDrawer);
 byId('settings-drawer-backdrop').addEventListener('click', closeSettingsDrawer);
 byId('open-fullscreen').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('popup.html?fullscreen=1') }));
+const switchSidePanelLabel = byId('switch-side-panel').querySelector('span');
+const firefoxSidebarAction = globalThis.browser?.sidebarAction;
+if (typeof firefoxSidebarAction?.open === 'function') switchSidePanelLabel.textContent = 'Open sidebar';
 byId('switch-side-panel').addEventListener('click', async () => {
+  if (typeof firefoxSidebarAction?.open === 'function') {
+    firefoxSidebarAction.open().catch((error) => {
+      console.error('Could not open the Poqum Wallet sidebar.', error);
+      showBalanceStatus('Could not open the sidebar. Try again from a regular browser tab.');
+    });
+    return;
+  }
   if (!chrome.sidePanel?.open) {
     showBalanceStatus('Side panel is unavailable in this version of Chrome.');
     return;
