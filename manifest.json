@@ -26,7 +26,7 @@
   "side_panel": {
     "default_path": "sidepanel.html"
   },
-  "permissions": ["storage", "tabs", "sidePanel", "alarms"],
+  "permissions": ["storage", "sidePanel", "alarms"],
   "optional_permissions": ["clipboardRead"],
   "host_permissions": ["https://mempool.space/*", "https://blockstream.info/*", "https://api.coingecko.com/*"],
   "content_security_policy": {
