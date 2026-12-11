@@ -59,8 +59,8 @@ let refreshGeneration = 0;
 let btcUsdPrice = 0;
 let bitcoinPriceRequest = null;
 let activeTransactionDetails = null;
-let transactionDetailsCloseTimer = null;
-let transactionDetailsCloseListener = null;
+let transactionSheetAnimation = null;
+let transactionDetailsClosing = false;
 let onboardingMnemonic = '';
 
 function showView(view) {
@@ -884,25 +884,16 @@ function setHistorySubtitle(row, text) {
 }
 
 async function showTransactionDetails(tx) {
-  clearTimeout(transactionDetailsCloseTimer);
-  transactionDetailsCloseTimer = null;
   const dialog = byId('transaction-dialog');
-  const sheet = dialog.querySelector('.transaction-sheet');
-  if (transactionDetailsCloseListener) {
-    sheet.removeEventListener('transitionend', transactionDetailsCloseListener);
-    transactionDetailsCloseListener = null;
-  }
   activeTransactionDetails = tx;
   byId('transaction-detail-copy-status').textContent = '';
   byId('transaction-detail-copy').setAttribute('aria-label', 'Copy transaction ID');
   renderTransactionDetails(tx);
   if (!dialog.open) {
     dialog.showModal();
-    // Establish the off-screen transform before starting the slide-in.
-    void sheet.offsetHeight;
-    requestAnimationFrame(() => {
-      if (dialog.open) dialog.classList.add('is-visible');
-    });
+    transactionDetailsClosing = false;
+    dialog.classList.add('is-visible');
+    animateTransactionSheet(true);
   } else {
     dialog.classList.add('is-visible');
   }
@@ -948,22 +939,36 @@ async function showTransactionDetails(tx) {
 
 function closeTransactionDetails() {
   const dialog = byId('transaction-dialog');
-  if (!dialog.open || transactionDetailsCloseTimer) return;
-  const sheet = dialog.querySelector('.transaction-sheet');
+  if (!dialog.open || transactionDetailsClosing) return;
+  transactionDetailsClosing = true;
   dialog.classList.remove('is-visible');
-  const finishClose = (event) => {
-    if (event && (event.target !== sheet || event.propertyName !== 'transform')) return;
-    clearTimeout(transactionDetailsCloseTimer);
-    transactionDetailsCloseTimer = null;
-    if (transactionDetailsCloseListener) {
-      sheet.removeEventListener('transitionend', transactionDetailsCloseListener);
-      transactionDetailsCloseListener = null;
-    }
-    if (dialog.open) dialog.close();
+  animateTransactionSheet(false);
+}
+
+function animateTransactionSheet(open) {
+  const dialog = byId('transaction-dialog');
+  const sheet = dialog.querySelector('.transaction-sheet');
+  if (transactionSheetAnimation) {
+    transactionSheetAnimation.cancel();
+    transactionSheetAnimation = null;
+  }
+  const animation = sheet.animate(
+    open
+      ? [{ transform: 'translate3d(0, 100%, 0)' }, { transform: 'translate3d(0, 0, 0)' }]
+      : [{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(0, 100%, 0)' }],
+    {
+      duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 300,
+      easing: 'cubic-bezier(.22,.61,.36,1)',
+      fill: 'both',
+    },
+  );
+  transactionSheetAnimation = animation;
+  animation.onfinish = () => {
+    if (transactionSheetAnimation !== animation) return;
+    transactionSheetAnimation = null;
+    animation.cancel();
+    if (!open && dialog.open) dialog.close();
   };
-  transactionDetailsCloseListener = finishClose;
-  sheet.addEventListener('transitionend', finishClose);
-  transactionDetailsCloseTimer = window.setTimeout(() => finishClose(), 500);
 }
 
 function renderTransactionDetails(tx) {
@@ -1893,11 +1898,9 @@ byId('transaction-dialog').addEventListener('cancel', (event) => {
   closeTransactionDetails();
 });
 byId('transaction-dialog').addEventListener('close', () => {
-  clearTimeout(transactionDetailsCloseTimer);
-  transactionDetailsCloseTimer = null;
-  const sheet = byId('transaction-dialog').querySelector('.transaction-sheet');
-  if (transactionDetailsCloseListener) sheet.removeEventListener('transitionend', transactionDetailsCloseListener);
-  transactionDetailsCloseListener = null;
+  if (transactionSheetAnimation) transactionSheetAnimation.cancel();
+  transactionSheetAnimation = null;
+  transactionDetailsClosing = false;
   activeTransactionDetails = null;
   byId('transaction-dialog').classList.remove('is-visible');
 });
