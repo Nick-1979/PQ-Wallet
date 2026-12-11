@@ -99,14 +99,14 @@ async function copyTree(from, to, include) {
 function isStoreRuntimeFile(relative) {
   const normalized = relative.split(path.sep).join('/');
   const excludedDirectory = ['node_modules', 'engine', 'tests', 'docs', 'design', 'dapp', 'release-artifacts', 'scripts', '.github'];
-  if (normalized.split('/').some((part) => excludedDirectory.includes(part))) return false;
+  if (normalized.split('/').some((part) => excludedDirectory.includes(part) || part === '.git')) return false;
   return !normalized.split('/').some((part) => part === '.DS_Store')
     && !['.gitignore', '.releaserc.json', 'package.json', 'package-lock.json', 'README.md', 'KEYRING.md', 'build-wasm.sh'].includes(normalized);
 }
 
 function isSourceFile(relative) {
   const normalized = relative.split(path.sep).join('/');
-  if (normalized.split('/').some((part) => ['node_modules', 'release-artifacts'].includes(part))) return false;
+  if (normalized.split('/').some((part) => ['node_modules', 'release-artifacts', '.git'].includes(part))) return false;
   return !normalized.startsWith('.git/')
     && !normalized.split('/').some((part) => part === '.DS_Store')
     && !normalized.startsWith('engine/target/');
