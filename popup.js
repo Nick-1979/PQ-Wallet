@@ -2624,12 +2624,13 @@ byId('drawer-new-address').addEventListener('click', async (event) => {
   finally { button.disabled = false; }
 });
 byId('drawer-create-backup').addEventListener('click', async (event) => {
-  event.currentTarget.disabled = true;
+  const button = event.currentTarget;
+  button.disabled = true;
   const status = byId('drawer-backup-create-status');
   status.textContent = 'Encrypting vault keys…';
   try { await createDrawerBackup(); }
   catch (error) { showDrawerStatus(status.id, error instanceof Error ? error.message : 'Could not create backup.'); }
-  finally { event.currentTarget.disabled = false; }
+  finally { button.disabled = false; }
 });
 byId('drawer-save-backup').addEventListener('click', saveDrawerBackup);
 byId('drawer-backup-again').addEventListener('click', () => { drawerBackupBlob = null; byId('drawer-backup-done').hidden = true; byId('drawer-backup-form').hidden = false; });
