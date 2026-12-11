@@ -18,6 +18,17 @@ Bitcoin price are cached locally to display recent information.
 The extension does not send your recovery phrase, wallet password, private
 keys, or backup files to Poqum or to the service providers listed below.
 
+## dApp connections
+
+When you open Poqum from the browser toolbar on a web page, the extension uses
+the browser's temporary access to that active tab to inject its wallet
+provider. A site receives no wallet information unless you approve its
+connection request. If approved, Poqum shares one fresh receiving address on
+the selected Bitcoin network. Sites can use public
+blockchain data to learn activity associated with that address. Payment and
+signature requests require separate approval; closing or rejecting a request
+does not share it. The extension does not keep a server-side connection log.
+
 ## Network requests and service providers
 
 Balance, transaction, and unspent-output lookups use **Mempool.space**. Fee

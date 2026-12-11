@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b0a14">
+    <title>Poqum · dApp connection lab</title>
+    <link rel="stylesheet" href="./style.css">
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Poqum connection lab home">
+          <img src="../icons/pq-owl-mark.svg" alt="">
+          <span>Poqum <small>CONNECTION LAB</small></span>
+        </a>
+        <span class="network"><i></i> Testnet 4</span>
+      </header>
+
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">A local test dApp</p>
+        <h1 id="page-title">Connect your<br><em>Poqum wallet.</em></h1>
+        <p class="lede">Check that dApps can find Poqum and request a receiving address with your approval.</p>
+      </section>
+
+      <section class="status-card" aria-live="polite">
+        <div class="status-top"><span id="provider-dot" class="status-dot"></span><span id="provider-label">Looking for a wallet provider</span><button id="refresh-provider" class="text-button" type="button">Refresh</button></div>
+        <p id="provider-detail">This page checks for Poqum and compatible Bitcoin wallet APIs.</p>
+        <div id="account-row" class="account-row" hidden><span>Connected address</span><code id="account-address"></code><button id="disconnect" class="text-button" type="button">Disconnect</button></div>
+      </section>
+
+      <section class="request-grid" aria-label="Wallet requests">
+        <article class="request-card">
+          <span class="step">01 · ACCESS</span>
+          <h2>Connect wallet</h2>
+          <p>Share one fresh receiving address and the selected network with this page.</p>
+          <button id="connect" class="primary" type="button">Connect Poqum <span aria-hidden="true">↗</span></button>
+        </article>
+
+        <article class="request-card">
+          <span class="step">02 · IDENTITY</span>
+          <h2>Sign a message</h2>
+          <p>Review the exact message in Poqum before sharing a signature made with your separate identity key.</p>
+          <label class="field-label" for="message">Message</label>
+          <textarea id="message" rows="3">Sign in to the Poqum connection lab.
+Nonce: poqum-demo-01</textarea>
+          <button id="sign-message" class="secondary" type="button" disabled>Sign message</button>
+        </article>
+
+        <article class="request-card payment-card">
+          <span class="step">03 · PAYMENT</span>
+          <h2>Request payment</h2>
+          <p>Ask Poqum to review a payment. You must approve it in the wallet before it is signed and sent.</p>
+          <label class="field-label" for="recipient">Recipient address</label>
+          <input id="recipient" autocomplete="off" spellcheck="false" placeholder="Paste a Testnet 4 SegWit address">
+          <label class="field-label" for="amount">Amount <span>sats</span></label>
+          <input id="amount" type="number" min="1" step="1" value="1000">
+          <button id="send" class="primary" type="button" disabled>Request payment <span aria-hidden="true">↗</span></button>
+          <p class="notice">Demo only: use Testnet 4 coins and check the recipient and fee in Poqum.</p>
+        </article>
+
+        <article class="request-card blocked-card">
+          <span class="step">04 · SAFETY CHECK</span>
+          <h2>Blind signing is blocked</h2>
+          <p>This request has no readable transaction details. Poqum should reject it without asking you to sign.</p>
+          <div id="blind-blocked-label" class="blocked-label"><span aria-hidden="true">!</span><span id="blind-blocked-copy">Unreadable request · blocked</span></div>
+          <button id="try-blind-signing" class="secondary" type="button" disabled>Try blind signing</button>
+          <p id="blind-signing-status" class="notice" role="status" aria-live="polite" hidden></p>
+        </article>
+      </section>
+
+      <section class="result" aria-label="Request result">
+        <div class="result-head"><h2>Request log</h2><button id="clear-log" class="text-button" type="button">Clear</button></div>
+        <p id="result-message">No wallet request made yet.</p>
+        <pre id="result-data" hidden></pre>
+      </section>
+      <footer>Poqum connection lab <span>·</span> Never use real funds in a test dApp</footer>
+    </main>
+  </body>
+</html>

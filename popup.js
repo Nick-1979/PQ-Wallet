@@ -1,6 +1,36 @@
+import { isValidSegwitAddress } from './src/bitcoin-address.js';
+
 if (new URLSearchParams(location.search).has('fullscreen')) document.body.classList.add('tabbed');
 
+async function injectDappProviderForActiveTab() {
+  if (!chrome.scripting?.executeScript || !chrome.tabs?.query) {
+    console.warn('[Poqum] dApp provider injection is unavailable: the scripting API is missing.');
+    return;
+  }
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!Number.isInteger(tab?.id)) throw new Error('No active browser tab was found.');
+    if (!/^https?:\/\//i.test(tab.url || '')) return;
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['src/dapp-content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', files: ['src/dapp-provider.js'] });
+    const [check] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      func: () => Boolean(window.poqum?.isPoqum || window.unisat?.isPoqum),
+    });
+    if (!check?.result) throw new Error('The provider script ran, but no Poqum provider was exposed to the page.');
+  } catch (error) {
+    // The browser grants activeTab only after the user opens the extension on a web page.
+    // Restricted browser pages and tabs without that grant cannot be injected into.
+    console.warn('[Poqum] Could not inject the dApp provider into the active tab.', error);
+  }
+}
+
+injectDappProviderForActiveTab();
+
 const NETWORK_KEY = 'pq-wallet-active-network-v1';
+const DAPP_CONNECTIONS_KEY = 'pq-wallet-active-dapp-connections-v1';
+const DAPP_PENDING_KEY = 'pq-wallet-pending-dapp-requests-v1';
 const LEVEL_KEY = 'pq-wallet-default-pqsb-level-v1';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
 const SNAPSHOT_KEY = 'pq-wallet-network-snapshots-v1';
@@ -58,6 +88,10 @@ let receiveCopyResetTimer = null;
 let refreshGeneration = 0;
 let btcUsdPrice = 0;
 let bitcoinPriceRequest = null;
+let connectedDappTabId = null;
+let dappPaymentRequestId = new URLSearchParams(location.search).get('surface') === 'dapp-payment'
+  ? new URLSearchParams(location.search).get('request') : null;
+let dappPaymentDetails = null;
 let activeTransactionDetails = null;
 let transactionSheetAnimation = null;
 let transactionDetailsClosing = false;
@@ -88,6 +122,127 @@ function showSecurity(mode) {
 }
 
 function sendMessage(message) { return chrome.runtime.sendMessage(message); }
+
+async function sendMessageWithTimeout(message, timeoutMs, timeoutMessage) {
+  let timeoutId;
+  try {
+    return await Promise.race([
+      sendMessage(message),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function refreshConnectedDappBadge() {
+  const control = byId('dapp-connection-control');
+  const badge = byId('dapp-connection-badge');
+  if (!control || !badge) return;
+  try {
+    const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (Number.isInteger(activeTab?.id) && /^https?:\/\//i.test(activeTab.url || '')) {
+      try {
+        const [pageState] = await chrome.scripting.executeScript({
+          target: { tabId: activeTab.id },
+          world: 'MAIN',
+          func: () => {
+            const provider = window.poqum?.isPoqum ? window.poqum : window.unisat?.isPoqum ? window.unisat : null;
+            return { detected: Boolean(provider), connected: Boolean(provider?.isConnected), origin: location.origin };
+          },
+        });
+        if (pageState?.result?.detected) {
+          if (pageState.result.connected) {
+            renderDappConnectionBadge(pageState.result.origin, activeTab.id);
+            return;
+          }
+        }
+      } catch {
+        // The toolbar's activeTab grant may not cover this page; try the session record below.
+      }
+    }
+
+    const result = await sendMessage({ type: 'pqsb:get-dapp-connections' });
+    const connections = result?.ok && Array.isArray(result.connections) ? result.connections : [];
+    const connection = connections.find((item) => item.tabId === activeTab?.id) || connections[0];
+    if (!connection) {
+      control.hidden = true;
+      connectedDappTabId = null;
+      return;
+    }
+    renderDappConnectionBadge(connection.origin, connection.tabId);
+  } catch {
+    control.hidden = true;
+    connectedDappTabId = null;
+  }
+}
+
+function renderDappConnectionBadge(origin, tabId) {
+  const control = byId('dapp-connection-control');
+  const badge = byId('dapp-connection-badge');
+  if (!control || !badge) return;
+  try {
+    const hostname = new URL(origin).hostname.replace(/^www\./i, '');
+    if (!hostname) throw new Error('Invalid dApp origin.');
+    byId('dapp-connection-mark').textContent = hostname.charAt(0).toUpperCase();
+    byId('dapp-connection-name').textContent = hostname;
+    byId('dapp-connection-menu-site').textContent = hostname;
+    connectedDappTabId = Number.isInteger(tabId) ? tabId : null;
+    badge.setAttribute('aria-label', `Connected to ${hostname}`);
+    badge.title = `Connected to ${hostname}`;
+    control.hidden = false;
+  } catch {
+    control.hidden = true;
+    connectedDappTabId = null;
+  }
+}
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'session' && changes[DAPP_CONNECTIONS_KEY]) void refreshConnectedDappBadge();
+});
+chrome.tabs.onActivated?.addListener(() => { void refreshConnectedDappBadge(); });
+chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === 'complete' || changeInfo.url) void refreshConnectedDappBadge();
+});
+chrome.windows?.onFocusChanged?.addListener(() => { void refreshConnectedDappBadge(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void refreshConnectedDappBadge();
+});
+byId('dapp-connection-badge').addEventListener('click', () => {
+  const menu = byId('dapp-connection-menu');
+  const open = menu.hidden;
+  menu.hidden = !open;
+  byId('dapp-connection-badge').setAttribute('aria-expanded', String(open));
+});
+document.addEventListener('click', (event) => {
+  if (!byId('dapp-connection-control').contains(event.target)) closeDappConnectionMenu();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeDappConnectionMenu();
+});
+function closeDappConnectionMenu() {
+  const menu = byId('dapp-connection-menu');
+  if (menu.hidden) return;
+  menu.hidden = true;
+  byId('dapp-connection-badge').setAttribute('aria-expanded', 'false');
+}
+byId('dapp-disconnect').addEventListener('click', async () => {
+  const button = byId('dapp-disconnect');
+  button.disabled = true;
+  try {
+    if (!Number.isInteger(connectedDappTabId)) throw new Error('Could not find the connected site tab.');
+    const result = await sendMessage({ type: 'pqsb:dapp-disconnect-from-wallet', tabId: connectedDappTabId });
+    if (!result?.ok) throw new Error(result?.error || 'Could not disconnect this site.');
+    closeDappConnectionMenu();
+    await refreshConnectedDappBadge();
+  } catch (error) {
+    showBalanceStatus(error instanceof Error ? error.message : 'Could not disconnect this site.');
+  } finally {
+    button.disabled = false;
+  }
+});
 byId('home').addEventListener('scroll', (event) => {
   const progress = Math.min(1, event.currentTarget.scrollTop / 215);
   const card = byId('balance-card');
@@ -114,8 +269,7 @@ function setRecipientButtonState(hasAddress) {
     : '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="4" width="12" height="16" rx="2"/><path d="M16 4V3a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h2"/></svg><span>Paste</span>';
 }
 function isRecipientAddressValid(address, networkId = activeNetworkId) {
-  const prefix = networkId === 'mainnet' ? /^(bc1|[13])/i : /^(tb1|[mn2])/i;
-  return prefix.test(address) && address.length >= 26 && address.length <= 90;
+  return isValidSegwitAddress(address, networkId);
 }
 function renderRecipientAddressCard(address) {
   const groups = byId('recipient-address-groups');
@@ -1243,24 +1397,20 @@ async function createVault({ reveal = true } = {}) {
 
 function showReceive(lock) {
   byId('receive-network-pill').textContent = networkNames[lock.networkId];
-  byId('receive-network-name').textContent = networkNames[lock.networkId];
-  byId('receive-subtitle').textContent = `Scan or copy to receive ${coinUnit(lock.networkId)} · PQSB ${lock.level}`;
+  byId('receive-network-pill').closest('.flow-network').dataset.network = lock.networkId;
+  byId('receive-warning-text').textContent = `Send only ${networkNames[lock.networkId]} ${coinUnit(lock.networkId)}. This vault takes one deposit; the next Receive creates a fresh one.`;
   const addressNode = byId('receive-address');
   addressNode.dataset.address = lock.address;
+  addressNode.setAttribute('aria-label', `Copy vault address ${lock.address}`);
   addressNode.replaceChildren();
   const groups = lock.address.match(/.{1,4}/g) || [lock.address];
-  for (let i = 0; i < groups.length; i += 4) {
-    if (i) addressNode.append(document.createElement('br'));
-    groups.slice(i, i + 4).forEach((group, offset) => {
-      const index = i + offset;
-      if (index) addressNode.append(document.createTextNode(' '));
-      const chunk = document.createElement('span');
-      chunk.textContent = group;
-      if (index === 0) chunk.className = 'address-prefix';
-      if (index === groups.length - 1) chunk.className = 'address-suffix';
-      addressNode.append(chunk);
-    });
-  }
+  groups.forEach((group, index) => {
+    const chunk = document.createElement('span');
+    chunk.textContent = group;
+    if (index === 0) chunk.className = 'address-prefix';
+    if (index === groups.length - 1) chunk.className = 'address-suffix';
+    addressNode.append(chunk);
+  });
   byId('receive-explorer').href = `${explorerBases[lock.networkId]}${encodeURIComponent(lock.address)}`;
   byId('receive-status').textContent = '';
   byId('share-sheet').hidden = true;
@@ -1268,18 +1418,18 @@ function showReceive(lock) {
   renderReceiveCopyButton();
   const qrCanvas = byId('receive-qr');
   QRCode.toCanvas(qrCanvas, lock.address, {
-    width: 176, margin: 1, errorCorrectionLevel: 'H',
+    width: 148, margin: 1, errorCorrectionLevel: 'H',
     color: { dark: '#0b0b14', light: '#ffffff' },
   }).then(() => {
     const context = qrCanvas.getContext('2d');
-    const badge = 38;
+    const badge = 32;
     const left = (qrCanvas.width - badge) / 2;
     context.fillStyle = '#ffffff';
     context.beginPath();
     context.roundRect(left, left, badge, badge, 10);
     context.fill();
     const mark = new Image();
-    mark.onload = () => context.drawImage(mark, left + 6, left + 6, badge - 12, badge - 12);
+    mark.onload = () => context.drawImage(mark, left + 5, left + 5, badge - 10, badge - 10);
     mark.src = chrome.runtime.getURL('icons/pq-owl-mark.svg');
   }).catch(() => { byId('receive-status').textContent = 'Could not generate the address QR code. You can still copy the address.'; });
   showView('receive');
@@ -1325,7 +1475,7 @@ function setStage(stage) {
   byId('send-view').dataset.step = String(step);
   byId('send-view').dataset.stage = stage;
   byId('signing-progress').setAttribute('aria-label', stage === 'submitting' ? 'Submitting Bitcoin transaction' : 'Finding a valid PQSB spend');
-  byId('send-back').hidden = ['search', 'submitting', 'broadcast'].includes(stage);
+  byId('send-back').hidden = Boolean(dappPaymentRequestId) || ['search', 'submitting', 'broadcast'].includes(stage);
   byId('send-back').setAttribute('aria-label', stage === 'recipient' ? 'Back to wallet' : 'Back to previous send step');
   const isRecipientStage = stage === 'recipient';
   const showingQrPermission = isRecipientStage && recipientMode === 'permission';
@@ -1346,16 +1496,26 @@ function setStage(stage) {
   byId('sent-result').hidden = stage !== 'broadcast';
   byId('signing-progress').hidden = !['search', 'submitting'].includes(stage);
   const submitting = stage === 'submitting';
-  byId('submit-progress-title').textContent = submitting ? 'Submitting transaction' : 'Finding a valid PQSB spend';
+  const paymentSite = dappPaymentDetails ? new URL(dappPaymentDetails.origin).host : '';
+  byId('submit-progress-title').textContent = submitting
+    ? dappPaymentRequestId ? 'Sending payment' : 'Submitting transaction'
+    : 'Finding a valid PQSB spend';
   byId('signing-status-message').textContent = submitting
-    ? 'Signing and sending to the network. Almost there.'
-    : 'Searching PQSB transaction values. Keep this window open.';
+    ? dappPaymentRequestId
+      ? `Submitting the transaction and notifying ${paymentSite} when the network accepts it.`
+      : 'Signing and sending to the network. Almost there.'
+    : dappPaymentRequestId
+      ? 'Searching PQSB transaction values for the payment you approved. Keep this window open.'
+      : 'Searching PQSB transaction values. Keep this window open.';
+  if (dappPaymentRequestId) byId('dapp-payment-context').hidden = ['search', 'submitting', 'broadcast'].includes(stage);
   byId('signing-key-icon').hidden = submitting;
   byId('submitting-arrow-icon').hidden = !submitting;
   byId('send-status').hidden = submitting;
   if (stage === 'search') renderTryCounter(currentSpend?.tries || 0);
   byId('send-error').hidden = ['search', 'submitting'].includes(stage);
   byId('cancel-spend').hidden = stage !== 'search';
+  byId('reject-dapp-payment').hidden = !dappPaymentRequestId || ['search', 'submitting', 'broadcast'].includes(stage);
+  byId('sign-spend').childNodes[0].textContent = dappPaymentRequestId ? 'Approve & sign ' : 'Sign and submit ';
   if (shouldAnimateStep && step !== previousStep) {
     animateSendStep(step > previousStep ? 'forward' : 'backward');
   } else {
@@ -1510,6 +1670,11 @@ function renderAmountStep() {
     ? `Max spendable across available vaults: ${maxAmount.toLocaleString()} sats`
     : 'Max spendable across available vaults: Checking…';
   byId('amount-btc-equivalent').textContent = `≈ ${(amount / 100_000_000).toFixed(8)} ${coinUnit(lock?.networkId)}`;
+  if (dappPaymentRequestId) {
+    const fiat = usdForSats(amount, lock?.networkId || activeNetworkId);
+    byId('dapp-payment-fiat').textContent = fiat;
+    byId('dapp-payment-fiat').hidden = !fiat;
+  }
   sendFeeEstimateSats = plan.fee || 0;
   byId('send-fee-preview').textContent = sendFeeEstimateReady ? `${sendFeeEstimateSats.toLocaleString()} sats` : 'Checking…';
   document.querySelectorAll('[data-amount]').forEach((button) => {
@@ -1523,7 +1688,7 @@ function renderAmountStep() {
 }
 
 async function loadSendFeeEstimate(spend = currentSpend) {
-  if (!spend) return;
+  if (!spend) return false;
   const requestId = ++sendFeeEstimateRequestId;
   sendFeeEstimateReady = false;
   byId('send-fee-preview').textContent = 'Checking…';
@@ -1532,18 +1697,20 @@ async function loadSendFeeEstimate(spend = currentSpend) {
   try {
     const network = spend.lock.networkId;
     const feeRate = await fetchRecommendedFeeRate(network, 10_000);
-    if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return;
+    if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return false;
     sendFeeRate = feeRate;
     sendFeeEstimateSats = estimateSpendFee(chooseSpendPlan(parseSats(byId('send-amount').value), spend.preferredLockId).locks);
     sendFeeEstimateReady = true;
     setSendStatus('');
     renderAmountStep();
+    return true;
   } catch (error) {
-    if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return;
+    if (requestId !== sendFeeEstimateRequestId || currentSpend !== spend || sendStage !== 'amount') return false;
     byId('send-fee-preview').textContent = 'Unavailable';
     byId('amount-source-limit').textContent = 'Max spendable across available vaults: Unavailable';
     byId('retry-fee').hidden = false;
     setSendStatus(error instanceof Error ? error.message : 'Could not check the current fee.');
+    return false;
   }
 }
 
@@ -1595,6 +1762,51 @@ function openSend(preferredLockId = null) {
     : initialMax <= 0 ? 'No available vault outputs can cover the estimated fee and a fresh change output.' : '');
   showView('send');
 }
+
+async function openDappPaymentReview() {
+  if (!dappPaymentRequestId || !dappPaymentDetails) return;
+  const site = new URL(dappPaymentDetails.origin);
+  const originHost = site.host;
+  byId('send-view').dataset.dappPayment = 'true';
+  byId('dapp-payment-header').hidden = false;
+  byId('dapp-payment-mark').textContent = (site.hostname.replace(/^www\./i, '').charAt(0) || '?').toUpperCase();
+  byId('dapp-payment-host').textContent = site.hostname.replace(/^www\./i, '');
+  byId('dapp-payment-url').textContent = site.origin;
+  byId('dapp-payment-network-name').textContent = networkNames[dappPaymentDetails.networkId] || 'Bitcoin';
+  byId('dapp-payment-header').dataset.network = dappPaymentDetails.networkId;
+  byId('dapp-payment-context').hidden = false;
+  byId('dapp-payment-description').textContent = `${originHost} asks you to sign a payment.`;
+  byId('send-title').textContent = 'Approve this payment?';
+  byId('recipient-heading').textContent = 'Payment recipient';
+  byId('recipient-helper').textContent = `Requested by ${originHost}. Check the payment details before approving.`;
+  openSend();
+  byId('send-title').textContent = 'Approve this payment?';
+  byId('destination').value = dappPaymentDetails.address;
+  byId('destination').readOnly = true;
+  byId('destination').dispatchEvent(new Event('input', { bubbles: true }));
+  byId('send-amount').value = String(dappPaymentDetails.amountSats);
+  byId('send-amount').readOnly = true;
+  byId('edit-recipient').hidden = true;
+  document.querySelectorAll('.amount-chips [data-amount]').forEach((button) => { button.hidden = true; });
+  if (!currentSpend || !isRecipientAddressValid(dappPaymentDetails.address, dappPaymentDetails.networkId)) {
+    setSendStatus('This payment request has an invalid recipient for the connected Bitcoin network.');
+    return;
+  }
+  setStage('amount');
+  byId('send-amount').dispatchEvent(new Event('input', { bubbles: true }));
+  if (!await loadSendFeeEstimate(currentSpend)) return;
+  const reviewed = await previewCurrentSpend();
+  if (!reviewed) return;
+  byId('send-title').textContent = 'Approve this payment?';
+  byId('send-stepper').setAttribute('aria-label', 'Payment approval progress');
+}
+
+byId('reject-dapp-payment').addEventListener('click', async () => {
+  if (dappPaymentRequestId) {
+    try { await sendMessage({ type: 'pqsb:dapp-payment-reject', requestId: dappPaymentRequestId }); } catch {}
+  }
+  window.close();
+});
 
 byId('receive-back').addEventListener('click', () => { byId('share-sheet').hidden = true; showView('home'); });
 byId('send-back').addEventListener('click', () => {
@@ -1874,6 +2086,12 @@ byId('create-settings').addEventListener('click', () => {
 });
 byId('create').addEventListener('click', () => createVault().catch(() => {}));
 byId('copy-receive').addEventListener('click', async () => {
+  await copyReceiveAddress();
+});
+byId('receive-address').addEventListener('click', async () => {
+  await copyReceiveAddress();
+});
+async function copyReceiveAddress() {
   try {
     await navigator.clipboard.writeText(byId('receive-address').dataset.address);
     byId('receive-status').textContent = '';
@@ -1885,7 +2103,7 @@ byId('copy-receive').addEventListener('click', async () => {
   } catch {
     byId('receive-status').textContent = 'Could not copy the address. Select and copy it manually.';
   }
-});
+}
 document.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => byId(button.dataset.close).close()));
 document.querySelectorAll('dialog').forEach((element) => element.addEventListener('click', (event) => {
   if (event.target !== element) return;
@@ -1916,7 +2134,7 @@ byId('transaction-detail-copy').addEventListener('click', async () => {
   }
 });
 
-byId('preview-spend').addEventListener('click', async () => {
+async function previewCurrentSpend() {
   if (!currentSpend) return;
   const destination = byId('destination').value.trim();
   const recipientSats = parseSats(byId('send-amount').value);
@@ -1938,7 +2156,7 @@ byId('preview-spend').addEventListener('click', async () => {
   showLoading('Checking funding and fees…');
   setSendStatus('');
   try {
-    if (!destination) throw new Error('Enter the recipient Bitcoin address.');
+    if (!isRecipientAddressValid(destination, lock.networkId)) throw new Error(`Enter a valid ${networkNames[lock.networkId]} SegWit address.`);
     if (recipientSats === null) throw new Error('Enter a positive whole number of sats.');
     if (!plan.canCover) {
       throw new Error(plan.legacyOnly
@@ -2044,7 +2262,7 @@ byId('preview-spend').addEventListener('click', async () => {
     amountCard.className = 'review-amount-card';
     const amountLabel = document.createElement('span');
     amountLabel.className = 'review-amount-label';
-    amountLabel.textContent = 'YOU SEND';
+    amountLabel.textContent = dappPaymentRequestId ? 'AMOUNT' : 'YOU SEND';
     const amountValue = document.createElement('strong');
     amountValue.textContent = Number(built.sendSats).toLocaleString();
     const amountUnit = document.createElement('span');
@@ -2052,6 +2270,12 @@ byId('preview-spend').addEventListener('click', async () => {
     const amountCoin = document.createElement('small');
     amountCoin.textContent = coinAmount(built.sendSats, signingLock.networkId);
     amountCard.append(amountLabel, amountValue, amountUnit, amountCoin);
+    if (dappPaymentRequestId) {
+      const amountUsd = document.createElement('small');
+      amountUsd.className = 'review-amount-usd';
+      amountUsd.textContent = usdForSats(built.sendSats, signingLock.networkId);
+      if (amountUsd.textContent) amountCard.append(amountUsd);
+    }
     summary.append(amountCard);
     const recipient = document.createElement('div');
     recipient.className = 'review-recipient-card';
@@ -2069,6 +2293,16 @@ byId('preview-spend').addEventListener('click', async () => {
     });
     recipient.append(recipientLabel, recipientAddress);
     summary.append(recipient);
+    if (dappPaymentRequestId) {
+      const changeRow = document.createElement('div');
+      changeRow.className = 'review-fee-row';
+      const changeLabel = document.createElement('span');
+      changeLabel.textContent = 'Change to fresh vault';
+      const changeAmount = document.createElement('strong');
+      changeAmount.textContent = coinAmount(built.changeSats, signingLock.networkId);
+      changeRow.append(changeLabel, changeAmount);
+      summary.append(changeRow);
+    }
     const feeRow = document.createElement('div');
     feeRow.className = 'review-fee-row';
     feeRow.innerHTML = `<span>Network fee</span><strong>${feeSats.toLocaleString()} sats</strong>`;
@@ -2083,7 +2317,8 @@ byId('preview-spend').addEventListener('click', async () => {
     for (const [label, value] of [
       ['Vaults used', `${selectedInputs.length} separate PQSB vaults`],
       ...selectedInputs.map(({ lock: inputLock }, index) => [`Vault ${index + 1}`, `Level ${inputLock.level} · ${inputLock.address}`]),
-      ['Change to fresh vault', changeLock.address], ['Returned amount', coinAmount(built.changeSats, signingLock.networkId)],
+      ['Change to fresh vault', changeLock.address],
+      ...(!dappPaymentRequestId ? [['Returned amount', coinAmount(built.changeSats, signingLock.networkId)]] : []),
       ...(signingLock.networkId === 'mainnet' ? [['Mainnet', 'This transaction moves real BTC.']] : []),
     ]) {
       const row = document.createElement('div');
@@ -2098,15 +2333,20 @@ byId('preview-spend').addEventListener('click', async () => {
     advanced.append(details);
     summary.append(advanced);
     setStage('review');
-    setSendStatus('Check the start and end of the address. This can’t be undone.', false, true);
+    setSendStatus(dappPaymentRequestId
+      ? 'Double-check the address. PQSB vault addresses are one-time use.'
+      : 'Check the start and end of the address. This can’t be undone.', false, true);
+    return true;
   } catch (error) {
     setSendStatus(error instanceof Error ? error.message : 'Could not review PQSB spend.');
+    return false;
   } finally {
     button.innerHTML = originalButtonContent;
     button.disabled = false;
     button.removeAttribute('aria-busy');
   }
-});
+}
+byId('preview-spend').addEventListener('click', () => { void previewCurrentSpend(); });
 
 byId('sign-spend').addEventListener('click', async () => {
   if (!currentSpend) return;
@@ -2232,12 +2472,25 @@ async function submitSignedSpend(spend) {
     networkSnapshots[spend.lock.networkId] = { ...networkSnapshots[spend.lock.networkId], history: activity };
     storageWriteQueue = storageWriteQueue.catch(() => {}).then(() => chrome.storage.local.set({ [SNAPSHOT_KEY]: networkSnapshots }));
     await storageWriteQueue;
+    let dappCompleted = true;
+    if (dappPaymentRequestId) {
+      const completion = await sendMessage({ type: 'pqsb:dapp-payment-complete', requestId: dappPaymentRequestId, txid: submittedTxid });
+      dappCompleted = Boolean(completion?.ok);
+    }
     byId('sent-txid').textContent = submittedTxid;
     byId('sent-explorer').href = `${explorerTxBases[spend.lock.networkId]}${submittedTxid}`;
     byId('send-error-text').textContent = '';
     byId('send-error').className = 'flow-status';
     setStage('broadcast');
-    setSendStatus('Submitted to Mempool.space. Submission is not confirmation.', true);
+    if (dappPaymentRequestId) byId('sent-result').querySelector('.sent-hero h2').textContent = 'Payment submitted';
+    setSendStatus(dappPaymentRequestId && dappCompleted
+      ? 'Payment submitted. The transaction is not confirmed yet.'
+      : 'Submitted to Mempool.space. Submission is not confirmation.', true);
+    if (dappPaymentRequestId) {
+      byId('sent-description').textContent = dappCompleted
+        ? `The transaction was submitted and ${new URL(dappPaymentDetails.origin).host} was notified. It is not confirmed yet.`
+        : 'The payment was submitted, but the site did not receive the result. Check the transaction ID below.';
+    }
     await refreshBalances();
   } catch (error) {
     if (currentSpend !== spend) return;
@@ -2252,10 +2505,18 @@ async function submitSignedSpend(spend) {
 byId('retry-submit').addEventListener('click', () => {
   if (currentSpend?.submissionFailed) void submitSignedSpend(currentSpend);
 });
-byId('done-send').addEventListener('click', () => showView('home'));
+byId('done-send').addEventListener('click', () => {
+  if (dappPaymentRequestId) window.close();
+  else showView('home');
+});
 byId('cancel-spend').addEventListener('click', () => {
   if (currentSpend) currentSpend.cancelled = true;
   currentSpend = null;
+  if (dappPaymentRequestId) {
+    sendMessage({ type: 'pqsb:dapp-payment-reject', requestId: dappPaymentRequestId }).catch(() => {});
+    window.close();
+    return;
+  }
   showView('home');
 });
 
@@ -2710,9 +2971,26 @@ byId('open-wallet-after-setup').addEventListener('click', () => initializeWallet
 }));
 
 async function initializeWalletContent() {
+  void refreshConnectedDappBadge();
+  if (dappPaymentRequestId) {
+    byId('security-view').hidden = false;
+    byId('security-loading').hidden = false;
+    byId('security-loading').textContent = 'Preparing payment review…';
+    for (const id of ['home-view', 'receive-view', 'send-view']) byId(id).hidden = true;
+  }
+  if (dappPaymentRequestId) {
+    const request = await sendMessageWithTimeout(
+      { type: 'pqsb:dapp-payment-details', requestId: dappPaymentRequestId },
+      10_000,
+      'Payment request took too long to load. Reload Poqum and try again.',
+    );
+    if (!request?.ok) throw new Error(request?.error || 'Could not load the dApp payment request.');
+    dappPaymentDetails = request;
+    activeNetworkId = request.networkId;
+  }
   const stored = await chrome.storage.local.get([NETWORK_KEY, LEVEL_KEY]);
   const savedNetwork = stored[NETWORK_KEY];
-  if (networkNames[savedNetwork]) activeNetworkId = savedNetwork;
+  if (!dappPaymentRequestId && networkNames[savedNetwork]) activeNetworkId = savedNetwork;
   const savedLevel = Number(stored[LEVEL_KEY]);
   if (SUPPORTED_LEVELS.includes(savedLevel)) defaultLevel = savedLevel;
   byId('network').value = activeNetworkId;
@@ -2720,14 +2998,58 @@ async function initializeWalletContent() {
   await loadCachedBitcoinPrice();
   void refreshBitcoinPrice({ force: true });
   const locks = await loadLocks();
-  showView('home');
-  if (locks.length) await refreshBalances();
-  else renderHistory();
-  await resumeQrCameraAfterPermission();
+  void refreshConnectedDappBadge();
+  if (dappPaymentRequestId) {
+    if (locks.length) void refreshBalances().catch(() => {});
+    else renderHistory();
+    await openDappPaymentReview();
+  } else {
+    showView('home');
+    if (locks.length) await refreshBalances();
+    else renderHistory();
+    await resumeQrCameraAfterPermission();
+  }
 }
 
 async function initialize() {
   byId('security-loading').hidden = false;
+  try {
+    const currentRequestId = new URLSearchParams(location.search).get('request');
+    let pending = null;
+    try {
+      const response = await sendMessage({ type: 'pqsb:get-pending-dapp-request', requestId: currentRequestId || undefined });
+      if (!response?.ok) throw new Error(response?.error || 'Could not check pending dApp approvals.');
+      pending = response?.pending || null;
+    } catch (workerError) {
+      const stored = await chrome.storage.session.get(DAPP_PENDING_KEY);
+      const requests = stored[DAPP_PENDING_KEY] && typeof stored[DAPP_PENDING_KEY] === 'object' ? stored[DAPP_PENDING_KEY] : {};
+      pending = currentRequestId
+        ? requests[currentRequestId] || null
+        : Object.values(requests).sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0))[0] || null;
+      if (pending && !pending.requestId) pending = { requestId: pending.id, kind: pending.kind };
+      if (!pending && workerError && currentRequestId) throw workerError;
+    }
+    if (pending?.requestId) {
+      const sidepanelLayout = document.documentElement.classList.contains('sidepanel')
+        || new URLSearchParams(location.search).get('surface') === 'sidepanel';
+      const target = pending.kind === 'payment'
+        ? chrome.runtime.getURL(`dapp-payment.html?request=${encodeURIComponent(pending.requestId)}${sidepanelLayout ? '&layout=sidepanel' : ''}`)
+        : chrome.runtime.getURL(`dapp-approval.html?request=${encodeURIComponent(pending.requestId)}${pending.kind === 'message' ? '&type=message' : ''}${sidepanelLayout ? '&layout=sidepanel' : ''}`);
+      if (location.href !== target) {
+        location.replace(target);
+        return;
+      }
+    } else if (dappPaymentRequestId) {
+      location.replace(chrome.runtime.getURL('popup.html'));
+      return;
+    }
+  } catch (error) {
+    byId('security-loading').textContent = error instanceof Error
+      ? `${error.message} Reload Poqum to try again.`
+      : 'Could not check for pending dApp approvals. Reload Poqum to try again.';
+    byId('security-loading').hidden = false;
+    return;
+  }
   const state = await sendMessage({ type: 'pqsb:wallet-state' });
   if (!state?.ok) throw new Error(state?.error || 'Could not check wallet security.');
   if (!state.initialized) {

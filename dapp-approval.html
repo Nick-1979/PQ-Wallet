@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Poqum request · Poqum</title>
+    <link rel="stylesheet" href="fonts/fonts.css">
+    <link rel="stylesheet" href="dapp-approval.css">
+    <script src="dapp-approval-surface.js"></script>
+    <script src="dapp-approval.js" defer></script>
+  </head>
+  <body>
+    <main class="approval">
+      <header class="site-header">
+        <div class="site-identity">
+          <span id="site-mark" class="site-mark" aria-hidden="true">?</span>
+          <span class="site-copy">
+            <strong id="site-name">Checking site…</strong>
+            <code id="site-url"></code>
+          </span>
+        </div>
+        <span id="network" class="network" aria-label="Selected network"><i></i><span>Checking…</span></span>
+      </header>
+
+      <section class="content" aria-labelledby="page-title">
+        <p id="request-kind" class="eyebrow">Connection request</p>
+        <h1 id="page-title">Connect to this site?</h1>
+        <p id="site-intro" class="intro">This site wants to connect to your wallet.</p>
+
+        <section id="permissions" class="permissions" aria-labelledby="permissions-heading">
+          <h2 id="permissions-heading">This site will be able to</h2>
+          <ul>
+            <li><span class="check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg></span><span>Access one fresh receiving address on this network</span></li>
+            <li><span class="check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg></span><span>Look up public activity associated with that address</span></li>
+          </ul>
+        </section>
+
+        <aside id="connection-safety-note" class="safety-note">
+          <svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.3-8 10-4.6-1.7-8-5-8-10V6l8-3Z"/></svg>
+          <p>This connection can’t sign or send transactions. Poqum never shares your private keys or recovery phrase.</p>
+        </aside>
+
+        <section id="message-request" class="message-request" aria-labelledby="message-heading" hidden>
+          <div class="message-card">
+            <h2 id="message-heading">Message</h2>
+            <pre id="message-text" class="message-text"></pre>
+          </div>
+          <aside class="message-safety-note">
+            <svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.3-8 10-4.6-1.7-8-5-8-10V6l8-3Z"/></svg>
+            <p><strong>This signature can’t spend your PQSB vaults.</strong> It uses a separate Bitcoin identity key, not one of your vault keys.</p>
+          </aside>
+          <p class="signature-format">Signature format <strong>Bitcoin message · ECDSA</strong></p>
+        </section>
+
+        <p id="empty-state" class="empty-state" hidden>No fresh receiving address is available on this network. Create one in Poqum, then try again.</p>
+        <p id="error" class="error" role="alert" hidden></p>
+      </section>
+
+      <footer class="actions">
+        <button id="reject" class="secondary" type="button">Reject</button>
+        <button id="approve" class="primary" type="button" disabled>Connect</button>
+      </footer>
+    </main>
+  </body>
+</html>

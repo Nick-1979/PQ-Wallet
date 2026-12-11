@@ -98,7 +98,7 @@ async function copyTree(from, to, include) {
 
 function isStoreRuntimeFile(relative) {
   const normalized = relative.split(path.sep).join('/');
-  const excludedDirectory = ['node_modules', 'engine', 'tests', 'docs', 'design', 'release-artifacts', 'scripts', '.github'];
+  const excludedDirectory = ['node_modules', 'engine', 'tests', 'docs', 'design', 'dapp', 'release-artifacts', 'scripts', '.github'];
   if (normalized.split('/').some((part) => excludedDirectory.includes(part))) return false;
   return !normalized.split('/').some((part) => part === '.DS_Store')
     && !['.gitignore', '.releaserc.json', 'package.json', 'package-lock.json', 'README.md', 'KEYRING.md', 'build-wasm.sh'].includes(normalized);

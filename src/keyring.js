@@ -6162,6 +6162,46 @@ function deriveVaultEntropy(seedHex, params) {
     seed.fill(0);
   }
 }
+function signIdentityMessage(seedHex, networkId, message) {
+  if (typeof seedHex !== "string" || !/^[0-9a-f]{128}$/i.test(seedHex)) {
+    throw new Error("This wallet keyring is invalid. Restore it from a backup.");
+  }
+  if (typeof message !== "string" || message.length === 0 || message.length > 4096) {
+    throw new Error("A signed message must contain between 1 and 4,096 characters.");
+  }
+  const network = NETWORK_PATHS[networkId];
+  if (!network) throw new Error("Choose a supported Bitcoin network before signing a message.");
+  const messageBytes = utf8ToBytes(message);
+  if (messageBytes.length > 4096) throw new Error("A signed message must be no larger than 4 KB.");
+  const seed = Uint8Array.from(seedHex.match(/../g), (byte) => Number.parseInt(byte, 16));
+  let root;
+  let child;
+  let privateKey;
+  try {
+    root = HDKey.fromMasterSeed(seed);
+    child = root.derive(`m/44'/${network.coinType}'/0'/0/0`);
+    privateKey = child.privateKey;
+    const publicKey = child.publicKey;
+    if (!privateKey || privateKey.length !== 32 || !publicKey) throw new Error("Could not derive the wallet identity key.");
+
+    const magic = utf8ToBytes("Bitcoin Signed Message:\n");
+    const compactSize = (length) => length < 253
+      ? Uint8Array.of(length)
+      : Uint8Array.of(253, length & 255, length >>> 8 & 255);
+    const payload = concatBytes2(compactSize(magic.length), magic, compactSize(messageBytes.length), messageBytes);
+    const digest = sha2562(sha2562(payload));
+    const recovered = secp256k1.sign(digest, privateKey, { prehash: false, format: "recovered" });
+    const compact = concatBytes2(Uint8Array.of(31 + recovered[0]), recovered.subarray(1));
+    const address = base58check.encode(concatBytes2(Uint8Array.of(network.coinType === 0 ? 0 : 111), hash160(publicKey)));
+    return { address, signatureBytes: compact };
+  } finally {
+    privateKey?.fill(0);
+    child?.wipePrivateData();
+    root?.wipePrivateData();
+    seed.fill(0);
+    messageBytes.fill(0);
+  }
+}
 function keyringFormat(seedHex, vaults = {}, nextIndex = 0) {
   if (!/^[0-9a-f]{128}$/i.test(String(seedHex || ""))) throw new Error("This wallet keyring is invalid.");
   if (!Number.isSafeInteger(Number(nextIndex)) || Number(nextIndex) < 0 || Number(nextIndex) >= 2147483648) throw new Error("This wallet keyring index is invalid.");
@@ -6179,6 +6219,7 @@ export {
   deriveVaultPath,
   keyringFormat,
   normalizeRecoveryPhrase,
+  signIdentityMessage,
   seedFromRecoveryPhrase
 };
 /*! Bundled license information:

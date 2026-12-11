@@ -91,6 +91,21 @@ html.sidepanel .security-dialog { left: 0; width: min(380px, 100vw); transform: 
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
 .brand { display: flex; align-items: center; color: #f4f3ff; text-decoration: none; }
 .brand-icon { width: 36px; height: 36px; display: block; object-fit: contain; }
+.dapp-connection-control { position: relative; flex: 0 1 auto; min-width: 0; margin-left: 12px; margin-right: auto; }
+.dapp-connection-control[hidden] { display: none; }
+.dapp-connection-badge { min-width: 0; max-width: 178px; height: 36px; padding: 4px 9px 4px 7px; display: flex; align-items: center; gap: 7px; border: 1px solid #302e48; border-radius: 999px; background: #141320; color: #f4f3ff; cursor: pointer; }
+.dapp-connection-badge:hover, .dapp-connection-badge[aria-expanded="true"] { border-color: #49456a; background: #1a192a; }
+.dapp-connection-badge:focus-visible, .dapp-disconnect-button:focus-visible { outline: 2px solid #8874ff; outline-offset: 2px; }
+.dapp-connection-mark { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; border-radius: 50%; background: linear-gradient(140deg, #f59e0b, #ef4444); color: #fff; font-size: 11px; font-weight: 750; }
+.dapp-connection-name { min-width: 0; overflow: hidden; color: #d7d5e8; font-size: 12px; line-height: 1; text-overflow: ellipsis; white-space: nowrap; }
+.dapp-connection-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #34d399; box-shadow: 0 0 7px #34d39950; }
+.dapp-connection-chevron { width: 12px; height: 12px; flex: 0 0 12px; fill: none; stroke: #8d8ba4; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.dapp-connection-menu { position: absolute; z-index: 20; top: calc(100% + 8px); left: 0; width: min(230px, calc(100vw - 32px)); padding: 12px; display: grid; gap: 8px; border: 1px solid #302e48; border-radius: 14px; background: #141320; box-shadow: 0 14px 36px #0008; }
+.dapp-connection-menu[hidden] { display: none; }
+.dapp-connection-menu-label { color: #8d8ba4; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.dapp-connection-menu-site { overflow: hidden; color: #f4f3ff; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.dapp-disconnect-button { min-height: 36px; margin-top: 2px; padding: 0 10px; border: 1px solid #423044; border-radius: 9px; background: #21151e; color: #fb7185; font: inherit; font-size: 12px; font-weight: 650; text-align: left; cursor: pointer; }
+.dapp-disconnect-button:hover { border-color: #70404b; background: #2a1922; }
 .topbar-icon-button { width: 40px; height: 40px; border: 1px solid #26243a; border-radius: 12px; color: #c9c7e3; background: #141320; }
 .network-dot { position: static; width: 8px; height: 8px; flex: none; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 8px #fbbf244d; pointer-events: none; }
 .network-dot.is-refreshing, .drawer-network-dot.is-refreshing { animation: network-dot-pulse 1.8s ease-in-out infinite; }
@@ -98,6 +113,13 @@ html.sidepanel .security-dialog { left: 0; width: min(380px, 100vw); transform: 
 @keyframes network-dot-pulse { 50% { opacity: .68; box-shadow: 0 0 5px #fbbf2438; } }
 .field-select { appearance: none; -webkit-appearance: none; border: 1px solid #ffffff14; color: #f4f3ff; background-color: #15142a; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' fill='none' stroke='%238b89a6' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; transition: border-color .15s ease, background-color .15s ease; }
 .field-select:hover { border-color: #575575; background-color: #1c1b34; }
+@media (max-width: 360px) {
+  .topbar { padding-right: 12px; padding-left: 12px; }
+  .brand-icon { width: 32px; height: 32px; }
+  .dapp-connection-badge { max-width: 150px; gap: 5px; padding-right: 7px; }
+  .dapp-connection-name { max-width: 88px; font-size: 11px; }
+  .topbar-actions { gap: 6px; }
+}
 .field-select:focus-visible { border-color: #818cf8; }
 .settings-button { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid #26243a; border-radius: 12px; color: #c9c7e3; background: #141320; }
 .settings-button:hover { background: #201f3a; }
@@ -272,7 +294,9 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 .flow-view { position: relative; padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 14px; overflow-x: hidden; overflow-y: auto; background: #0b0b14; color: #f4f4fb; }
 .flow-view:not([hidden]) { animation: flow-page-enter 180ms ease-out both; }
 @keyframes flow-page-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-.receive-view { padding: 12px 20px 16px; gap: 10px; overflow: hidden; }
+.receive-view { padding: 16px 20px 20px; gap: 0; overflow-x: hidden; overflow-y: auto; }
+.receive-view .flow-topbar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.receive-view .flow-network { justify-self: end; }
 .flow-topbar { min-height: 44px; flex: 0 0 44px; display: grid; grid-template-columns: 44px 1fr 108px; align-items: center; gap: 8px; }
 .flow-topbar h1 { margin: 0; color: #f4f4fb; font-size: 17px; font-weight: 600; text-align: center; }
 .flow-back { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border: 1px solid #23233a; border-radius: 14px; color: #c9cae0; background: #14141f; }
@@ -280,23 +304,39 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 .flow-back svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .flow-network { height: 40px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid #23233a; border-radius: 13px; color: #c9cae0; background: #14141f; font-size: 12px; white-space: nowrap; }
 .flow-network i { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #f5b83d; }
+.receive-view .flow-network[data-network="mainnet"] i { background: #34d399; }
 .receive-heading { margin-top: 2px; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
 .receive-heading h2 { margin: 0; color: #f4f4fb; font-size: 21px; font-weight: 700; }
 .receive-heading p { margin: 0; color: #8d8fa8; font-size: 13px; }
-.receive-view .receive-qr-card { width: 198px; height: 198px; flex: 0 0 198px; align-self: center; margin-top: 0; padding: 11px; display: grid; place-items: center; border: 0; border-radius: 24px; background: #fff; box-shadow: 0 0 0 5px #1a1a2e, 0 14px 36px #7c6fff30; }
-.receive-view #receive-qr { width: 176px; height: 176px; }
-.receive-view .receive-heading { margin-top: 0; gap: 2px; }
-.receive-view .receive-heading h2 { font-size: 21px; }
-.receive-view .receive-address { margin-top: 0; padding: 10px; color: #8d8fa8; font-size: 13px; line-height: 1.55; letter-spacing: 0; }
-.receive-footer { flex: 0 0 auto; margin-top: auto; }
+.receive-view .receive-qr-card { width: 176px; height: 176px; flex: 0 0 176px; align-self: center; margin-top: 14px; padding: 14px; display: grid; place-items: center; border: 0; border-radius: 20px; background: #fff; box-shadow: 0 12px 40px #6f78ff33; }
+.receive-view #receive-qr { width: 148px; height: 148px; }
+.receive-view .receive-heading { margin-top: 14px; gap: 8px; }
+.receive-view .receive-heading h2 { font-size: 22px; line-height: 28px; }
+.receive-badges { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.receive-badge { height: 24px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #26243a; border-radius: 999px; font-size: 12px; line-height: 1; white-space: nowrap; }
+.receive-badge svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.receive-badge-type { border-color: #34305a; color: #cfc8ff; background: #1f1c36; font-weight: 600; }
+.receive-badge-status { color: #a9a7bd; background: #141320; font-weight: 500; }
+.receive-badge-status i { width: 6px; height: 6px; border-radius: 50%; background: #8d6bff; box-shadow: 0 0 0 0 #8d6bff55; animation: receive-pulse 1.8s ease-out infinite; }
+@keyframes receive-pulse { 70% { box-shadow: 0 0 0 6px #8d6bff00; } 100% { box-shadow: 0 0 0 0 #8d6bff00; } }
+.receive-view .receive-address { width: 100%; margin-top: 14px; padding: 10px 14px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 8px; border: 1px solid #26243a; border-radius: 14px; color: #9a9cb8; background: #141320; font: 500 14px/20px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0; text-align: left; cursor: pointer; }
+.receive-view .receive-address:hover { border-color: #393655; background: #171625; }
+.receive-view .receive-address .address-prefix, .receive-view .receive-address .address-suffix { color: #f1efe9; font-weight: 600; }
+.receive-footer { position: sticky; bottom: -20px; z-index: 1; flex: 0 0 auto; margin: auto -20px -20px; padding: 14px 20px 20px; background: #0a0912; }
 .receive-footer .receive-actions { margin-top: 0; }
-.receive-view .receive-footer .receive-warning { margin: 8px 0 0; }
+.receive-view .receive-warning { margin: 12px 0 0; padding: 10px 12px; display: flex; align-items: flex-start; gap: 10px; border: 1px solid #34305a; border-radius: 12px; color: #a9a7bd; background: #16142a; font-size: 12.5px; line-height: 18px; text-align: left; }
+.receive-warning svg { width: 16px; height: 16px; flex: 0 0 16px; margin-top: 1px; fill: none; stroke: #cfc8ff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .address-prefix, .address-suffix { color: #f4f4fb; font-weight: 700; }
 .receive-copy { gap: 8px; font-size: 14px; font-weight: 650; }
 .receive-copy svg { width: 17px; height: 17px; flex: 0 0 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .receive-copy { transition: color .18s ease, background .18s ease, box-shadow .18s ease; }
 .receive-copy.is-copied { color: #52d6a0; background: #12352c; box-shadow: 0 0 0 1px #52d6a066 inset; }
-.receive-view .receive-warning { margin-top: -3px; font-size: 10px; line-height: 1.35; }
+.receive-view .receive-warning { margin-top: 12px; font-size: 12px; line-height: 1.45; }
+.receive-actions { grid-template-columns: minmax(0, 1fr) 104px; gap: 10px; }
+.receive-actions .receive-copy { min-height: 48px; }
+.receive-share { width: 104px; height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid #34305a; border-radius: 14px; color: #cfc8ff; background: #1f1c36; font-size: 15px; font-weight: 600; }
+.receive-share svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#receive-explorer { color: #f4f4fb; text-decoration: none; }
 .receive-footnote { margin-top: auto; padding: 11px 12px; display: flex; align-items: center; gap: 10px; border: 1px solid #23233a; border-radius: 14px; background: #14141f; }
 .receive-footnote-icon { width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center; border-radius: 10px; color: #9b8cff; background: #26264a; }
 .receive-footnote-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -412,6 +452,15 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 
 /* Send flow — matched to the four-screen Send design. */
 .send-view { padding: 16px 20px 16px; gap: 12px; overflow: hidden; }
+.dapp-payment-context { padding: 11px 13px; display: flex; flex-direction: column; gap: 3px; border: 1px solid #37345f; border-radius: 13px; background: #171629; }
+.dapp-payment-context[hidden] { display: none; }
+.dapp-payment-context > span { color: #a999ff; font: 700 9px/1.3 'JetBrains Mono', ui-monospace, monospace; letter-spacing: .14em; }
+.dapp-payment-context > strong { color: #f4f4fb; font-size: 13px; }
+.dapp-payment-context > small { color: #a5a4bd; font-size: 11px; line-height: 1.4; }
+.send-view[data-dapp-payment="true"] .recipient-edit-card { pointer-events: none; }
+.send-view[data-dapp-payment="true"] .amount-chips { display: none; }
+.send-view[data-dapp-payment="true"] #reject-dapp-payment:not([hidden]) { display: flex; order: 1; }
+.send-view[data-dapp-payment="true"] #sign-spend { order: 2; }
 .send-flow-topbar { grid-template-columns: 42px minmax(0, 1fr) 108px; gap: 8px; }
 .send-flow-topbar .flow-back { width: 42px; height: 42px; }
 .send-stepper { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; }
@@ -543,6 +592,34 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 .send-summary-row { display: flex; flex-direction: row; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .send-summary-row span:first-child { flex: 0 0 40%; color: #8d8fa8; font-size: 10px; }
 .send-summary-row span:last-child { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; color: #c9cae0; font: 11px/1.45 'JetBrains Mono', ui-monospace, monospace; text-align: right; }
+
+/* dApp payment approval: keep the requesting site visible through review and submission. */
+#send-view[data-dapp-payment="true"] { padding: 14px 18px 16px; gap: 12px; }
+#send-view[data-dapp-payment="true"] .send-flow-topbar,
+#send-view[data-dapp-payment="true"] .send-stepper { display: none; }
+.dapp-payment-header { min-height: 42px; flex: 0 0 42px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dapp-payment-header[hidden] { display: none !important; }
+.dapp-payment-identity { min-width: 0; display: flex; align-items: center; gap: 9px; }
+.dapp-payment-mark { width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center; border-radius: 50%; color: #fff; background: linear-gradient(135deg, #f59e0b, #ef4444); font-size: 15px; font-weight: 700; }
+.dapp-payment-origin { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dapp-payment-origin strong { overflow: hidden; color: #f4f3ff; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.dapp-payment-origin code { overflow: hidden; color: #8d8fa8; font: 10px/1.35 'JetBrains Mono', ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.dapp-payment-network { height: 30px; flex: 0 0 auto; padding: 0 10px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid #302e48; border-radius: 999px; color: #c9c7e3; background: #141320; font-size: 11px; }
+.dapp-payment-network i { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #34d399; }
+.dapp-payment-header[data-network="testnet4"] .dapp-payment-network i { background: #fbbf24; }
+#send-view[data-dapp-payment="true"] .dapp-payment-context { padding: 0; display: flex; flex: 0 0 auto; flex-direction: column; gap: 5px; border: 0; border-radius: 0; background: transparent; }
+#send-view[data-dapp-payment="true"] .dapp-payment-context > span { align-self: flex-start; padding: 4px 9px; border-radius: 999px; color: #f5b83d; background: #f5b83d22; font-size: 9px; }
+#send-view[data-dapp-payment="true"] .dapp-payment-context > strong { color: #f4f3ff; font-size: 22px; line-height: 1.15; letter-spacing: -.025em; }
+#send-view[data-dapp-payment="true"] .dapp-payment-context > small { color: #a9a7bd; font-size: 12px; line-height: 1.4; }
+#send-view[data-dapp-payment="true"] .dapp-payment-fiat { margin-top: -5px; color: #a9a7bd; font-size: 12px; }
+#send-view[data-dapp-payment="true"] .dapp-payment-fiat[hidden] { display: none; }
+#send-view[data-dapp-payment="true"] #send-summary { flex: 1 1 auto; }
+#send-view[data-dapp-payment="true"] .review-amount-card { min-height: 78px; padding: 2px 0 8px; }
+#send-view[data-dapp-payment="true"] .review-amount-card strong { font-size: 36px; }
+#send-view[data-dapp-payment="true"] .review-amount-card .review-amount-usd { color: #a9a7bd; }
+#send-view[data-dapp-payment="true"] #send-error.warning { padding: 10px 12px; font-size: 11px; }
+#send-view[data-dapp-payment="true"] #signing-progress { flex: 1 1 auto; }
+#send-view[data-dapp-payment="true"] #sent-result { flex: 1 1 auto; }
 .signing-progress { min-height: 0; flex: 1 1 auto; margin: 0; padding: 16px 14px; display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 14px; border: 0; border-radius: 0; background: transparent; }
 .signing-hero { min-height: 0; flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 13px; text-align: center; }
 .signing-orbit { position: relative; width: 112px; height: 112px; display: grid; place-items: center; color: #9b8cff; transform: translateY(-10px); }
