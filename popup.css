@@ -201,9 +201,8 @@ html.fullscreen .transaction-dialog { right: auto; left: 50%; width: min(380px, 
 html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100vw); height: 100vh; }
 .transaction-dialog::backdrop { background: transparent; transition: background-color .28s ease; }
 .transaction-dialog.is-visible::backdrop { background: #05040a9e; }
-.transaction-sheet { position: absolute; right: 0; bottom: 0; left: 0; max-height: 88%; padding: 8px 20px 20px; overflow-y: auto; border-top: 1px solid #2a2840; border-radius: 24px 24px 0 0; background: #12111f; box-shadow: 0 -12px 40px #0008; transform: translate3d(0, 100%, 0); transition: transform .4s cubic-bezier(.22,.61,.36,1); will-change: transform; }
-.transaction-dialog.is-visible .transaction-sheet { transform: translate3d(0, 0, 0); }
-@media (prefers-reduced-motion: reduce) { .transaction-dialog::backdrop, .transaction-sheet { transition-duration: .01ms; } }
+.transaction-sheet { position: absolute; right: 0; bottom: 0; left: 0; max-height: 88%; padding: 8px 20px 20px; overflow-y: auto; border-top: 1px solid #2a2840; border-radius: 24px 24px 0 0; color: #f4f3ff; background: #12111f; box-shadow: 0 -12px 40px #0008; transform: translate3d(0, 0, 0); }
+@media (prefers-reduced-motion: reduce) { .transaction-dialog::backdrop { transition-duration: .01ms; } }
 .transaction-sheet-handle { width: 36px; height: 4px; margin: 0 auto 12px; border-radius: 2px; background: #34305a; }
 .transaction-detail-header { display: flex; align-items: center; gap: 10px; }
 .transaction-detail-header h2 { min-width: 0; margin: 0; overflow: hidden; font-size: 17px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
