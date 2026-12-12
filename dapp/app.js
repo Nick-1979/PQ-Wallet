@@ -125,7 +125,7 @@ async function sendPayment() {
       result = await provider.api.request('sendTransfer', { recipients: [{ address: submittedRecipient, amountSats: BigInt(amount) }], senderAddress: connectedAddress, network: { type: 'Testnet' }, idempotencyKey });
       if (result?.status === 'error') throw new Error(result.error?.message || 'Payment was rejected.');
     } else throw new Error('Payments are not supported by this provider.');
-    safeRetryKeyRemove(retryKeyStorage);
+    if (safeRetryKeyGet(retryKeyStorage) === idempotencyKey) safeRetryKeyRemove(retryKeyStorage);
     log(result?.signedTransactionHex
       ? 'Signed transaction returned to the dApp. It can now broadcast it.'
       : 'Wallet returned a payment result.', result);

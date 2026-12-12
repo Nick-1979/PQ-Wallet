@@ -113,6 +113,58 @@ test('automatic payment retry key survives errors and clears after success', asy
   await assert.rejects(nextPromise, /Stop test request/);
 });
 
+test('equivalent whole-satoshi amount strings reuse the automatic payment key', async () => {
+  const harness = createProvider();
+  harness.connect();
+
+  const firstPromise = harness.window.poqum.sendBitcoin('tb1qrecipient', 1000);
+  const first = harness.sentMessages.at(-1);
+  harness.response(first, { ok: false, error: 'Keep retry key.' });
+  await assert.rejects(firstPromise, /Keep retry key/);
+
+  const retryPromise = harness.window.poqum.sendBitcoin('tb1qrecipient', '01000');
+  const retry = harness.sentMessages.at(-1);
+  assert.equal(retry.params.amountSats, '1000');
+  assert.equal(retry.params.idempotencyKey, first.params.idempotencyKey);
+  harness.response(retry, { ok: false, error: 'Stop test request.' });
+  await assert.rejects(retryPromise, /Stop test request/);
+});
+
+test('a late duplicate success does not erase the next payment retry key', async () => {
+  const harness = createProvider();
+  harness.connect();
+
+  const firstPromise = harness.window.poqum.sendBitcoin('tb1qrecipient', 1000);
+  const first = harness.sentMessages.at(-1);
+  const duplicatePromise = harness.window.poqum.sendBitcoin('tb1qrecipient', 1000);
+  const duplicate = harness.sentMessages.at(-1);
+  assert.equal(duplicate.params.idempotencyKey, first.params.idempotencyKey);
+
+  const success = { ok: true, txid: 'a'.repeat(64), signedTransactionHex: '00'.repeat(100) };
+  harness.response(first, success);
+  await firstPromise;
+
+  const nextPromise = harness.window.poqum.sendBitcoin('tb1qrecipient', 1000);
+  const next = harness.sentMessages.at(-1);
+  assert.notEqual(next.params.idempotencyKey, first.params.idempotencyKey);
+  harness.response(duplicate, success);
+  await duplicatePromise;
+
+  const retryPromise = harness.window.poqum.sendBitcoin('tb1qrecipient', 1000);
+  const retry = harness.sentMessages.at(-1);
+  assert.equal(retry.params.idempotencyKey, next.params.idempotencyKey);
+  harness.response(next, { ok: false, error: 'Keep current key.' });
+  harness.response(retry, { ok: false, error: 'Stop test request.' });
+  await Promise.all([assert.rejects(nextPromise, /Keep current key/), assert.rejects(retryPromise, /Stop test request/)]);
+});
+
+test('disconnect received before the initial connection snapshot invalidates that snapshot', async () => {
+  const harness = createProvider();
+  harness.emit({ target: 'poqum:page', type: 'disconnect-from-wallet', connectionId: 'connection-1' });
+  harness.connect();
+  assert.equal((await harness.window.poqum.getAccounts()).length, 0);
+});
+
 test('payment requests still work when sessionStorage is unavailable', async () => {
   const harness = createProvider({ storageThrows: true });
   harness.connect();

@@ -55,6 +55,7 @@ h1 { margin: 0; font-size: 23px; line-height: 1.15; letter-spacing: -.035em; }
 .advanced-content { margin-top: 10px; display: grid; gap: 8px; }
 .warning { flex: none; padding: 10px 12px; display: flex; align-items: flex-start; gap: 10px; border: 1px solid #f5b83d55; border-radius: 13px; color: #f2d493; background: #f5b83d12; font-size: 12px; line-height: 1.4; }
 .warning svg { width: 17px; height: 17px; flex: 0 0 17px; fill: none; stroke: #f5b83d; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.review-disclosure { flex: none; padding: 10px 12px; border: 1px solid #a99bff55; border-radius: 12px; color: #c9c7e3; background: #8d6bff12; font-size: 11px; line-height: 1.45; }
 .payment-actions { flex: none; padding: 10px 16px max(12px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 9px; border-top: 1px solid #ffffff12; background: #0b0a14; }
 button { min-width: 0; height: 48px; border-radius: 13px; font: 650 14px Inter, system-ui, sans-serif; cursor: pointer; }
 button:focus-visible { outline: 2px solid #a99bff; outline-offset: 2px; }

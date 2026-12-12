@@ -6,6 +6,7 @@
 
   const pending = new Map();
   const automaticRetryKeys = new Map();
+  const revokedConnectionIds = new Set();
   const listeners = new Map();
   let connectedAccounts = [];
   let connectedNetwork = null;
@@ -117,6 +118,7 @@
       if (typeof amountSats !== 'string' || !/^\d{1,15}$/.test(amountSats) || BigInt(amountSats) < 1n) {
         return Promise.reject(new Error('Payment amount must be a positive whole number of sats.'));
       }
+      amountSats = BigInt(amountSats).toString();
       let idempotencyKey = params?.idempotencyKey;
       if (idempotencyKey !== undefined && (typeof idempotencyKey !== 'string' || !/^[\w.-]{1,128}$/.test(idempotencyKey))) {
         return Promise.reject(new Error('Payment idempotencyKey must be 1–128 letters, numbers, dots, underscores, or hyphens.'));
@@ -180,6 +182,7 @@
     const message = event.data;
     if (message?.target === 'poqum:page' && message.type === 'connection-state') {
       if (initialConnectionSnapshotInvalidated) return;
+      if (message.result?.connectionId && revokedConnectionIds.has(message.result.connectionId)) return;
       connectedAccounts = Array.isArray(message.result?.accounts) ? message.result.accounts : [];
       connectedNetwork = message.result?.networkId || null;
       connectedConnectionId = message.result?.connectionId || null;
@@ -189,6 +192,7 @@
       return;
     }
     if (message?.target === 'poqum:page' && message.type === 'disconnect-from-wallet') {
+      if (typeof message.connectionId === 'string') revokedConnectionIds.add(message.connectionId);
       if (!message.connectionId || message.connectionId === connectedConnectionId) clearConnection();
       return;
     }
@@ -202,8 +206,11 @@
     }
     if ((requestState.method === 'sendBitcoin' || requestState.method === 'sendTransfer')
       && requestState.params.automaticIdempotencyKey && requestState.params.idempotencyKey) {
-      automaticRetryKeys.delete(requestState.params.autoRetryStorageKey);
-      try { sessionStorage.removeItem(requestState.params.autoRetryStorageKey); } catch { /* Best effort. */ }
+      const { autoRetryStorageKey, idempotencyKey } = requestState.params;
+      if (automaticRetryKeys.get(autoRetryStorageKey) === idempotencyKey) automaticRetryKeys.delete(autoRetryStorageKey);
+      try {
+        if (sessionStorage.getItem(autoRetryStorageKey) === idempotencyKey) sessionStorage.removeItem(autoRetryStorageKey);
+      } catch { /* Best effort. */ }
     }
     if (requestState.method === 'signMessage') {
       requestState.resolve(message.result.signature);

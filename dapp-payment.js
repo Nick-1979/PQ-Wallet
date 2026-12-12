@@ -1,5 +1,6 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
 import { chooseDappPaymentInputs } from './src/dapp-payment-planner.js';
+import { randomIntegerBelow } from './src/secure-random.js';
 
 const byId = (id) => document.getElementById(id);
 const requestId = new URLSearchParams(location.search).get('request');
@@ -182,6 +183,7 @@ async function prepareReview() {
   byId('amount-block').hidden = false;
   byId('details-card').hidden = false;
   byId('warning').hidden = !firstPaymentToRecipient;
+  byId('review-disclosure').hidden = true;
   byId('progress-panel').hidden = true;
   byId('success-panel').hidden = true;
   byId('approve-button').hidden = false;
@@ -225,8 +227,7 @@ async function prepareReview() {
       });
       reusableChangeLock = created;
     }
-    const randomValues = crypto.getRandomValues(new Uint32Array(plan.locks.length + 1));
-    const locktime = 500_000_000 + (randomValues[0] % 536_870_912);
+    const locktime = 500_000_000 + randomIntegerBelow(536_870_912);
     const inputs = plan.locks.map((lock) => ({ lock, funding: lock.confirmedUtxos[0] }));
     const built = await send({
       type: 'pqsb:build-spend',
@@ -238,7 +239,7 @@ async function prepareReview() {
     });
     spend = {
       locks: plan.locks,
-      inputs: inputs.map(({ lock, funding }, index) => ({ lock, funding, cursor: 1 + (randomValues[index + 1] % 0x7fff_fffe), signed: false })),
+      inputs: inputs.map(({ lock, funding }) => ({ lock, funding, cursor: 1 + randomIntegerBelow(0x7fff_fffe), signed: false })),
       recipientSats: details.amountSats,
       destination: details.address,
       feeSats: plan.fee,
@@ -541,12 +542,16 @@ async function initialize() {
     byId('reject-button').hidden = true;
     return;
   }
-  await prepareReview();
+  byId('review-disclosure').hidden = false;
+  byId('network-fee').textContent = 'Not checked';
+  byId('approve-button').textContent = 'Review payment';
+  updateApproveEnabled(true);
 }
 
 byId('approve-button').addEventListener('click', () => {
   if (spend?.deliveryReady) void returnSignedPayment(spend);
-  else void signAndReturn();
+  else if (spend) void signAndReturn();
+  else void prepareReview();
 });
 byId('reject-button').addEventListener('click', () => { void rejectPayment(); });
 byId('cancel-search-button').addEventListener('click', () => { void cancelSigning(); });

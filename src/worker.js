@@ -1,6 +1,6 @@
 import { loadPqsbWasm } from './pqsb-wasm.js';
 import { isValidSegwitAddress } from './bitcoin-address.js';
-import { canonicalDappPaymentAddress, dappPaymentResultKey, dappPaymentResultMatches, reusableDappPaymentCommitment } from './dapp-payment-id.js';
+import { canonicalDappPaymentAddress, dappPaymentResultKey, dappPaymentResultMatches, recoverDappPaymentCommitment, reusableDappPaymentCommitment } from './dapp-payment-id.js';
 import { DERIVATION_VERSION, deriveVaultEntropy, keyringFormat, normalizeRecoveryPhrase, seedFromRecoveryPhrase, signIdentityMessage } from './keyring.js';
 
 let corePromise;
@@ -199,8 +199,34 @@ async function findDappPaymentResult(sender, clientRequestId, payment) {
     ? stored[DAPP_PAYMENT_RESULTS_KEY]
     : {};
   const key = dappPaymentResultKey(origin, clientRequestId);
-  const item = results[key];
-  if (!item || item.origin !== origin) return null;
+  let item = results[key];
+  if (!item || item.origin !== origin) {
+    const signedIndexStored = await chrome.storage.local.get(SIGNED_DAPP_REQUESTS_KEY);
+    const signedIndex = signedIndexStored[SIGNED_DAPP_REQUESTS_KEY]
+      && typeof signedIndexStored[SIGNED_DAPP_REQUESTS_KEY] === 'object'
+      ? signedIndexStored[SIGNED_DAPP_REQUESTS_KEY]
+      : {};
+    const indexedCommitment = Object.values(signedIndex).find((commitment) => commitment?.origin === origin
+      && commitment.clientRequestId === clientRequestId);
+    if (indexedCommitment && !(await walletState()).unlocked) {
+      throw new Error('Unlock Poqum, then retry this payment key to recover its saved signed transaction.');
+    }
+    // The signed commitment is written atomically with the encrypted wallet.
+    // Recover it if the worker stopped after signing but before saving the
+    // idempotency result pointer.
+    if (!(await walletState()).unlocked) return null;
+    const locks = await getLocks();
+    const recovered = recoverDappPaymentCommitment(Object.entries(locks), { origin, clientRequestId, payment });
+    if (!recovered) {
+      if (indexedCommitment) {
+        throw new Error('Poqum has a signing record for this payment key but cannot recover its transaction. Do not retry with a new key; contact Poqum support.');
+      }
+      return null;
+    }
+    item = { ...recovered, createdAt: Date.now() };
+    const nextResults = { ...results, [key]: item };
+    await chrome.storage.local.set({ [DAPP_PAYMENT_RESULTS_KEY]: nextResults });
+  }
   if (!dappPaymentResultMatches(item, payment)) {
     throw new Error('This idempotencyKey was already used for a different payment. Choose a new key.');
   }
@@ -279,8 +305,15 @@ function isExtensionPage(sender) {
   }
 }
 
-function updateDappConnections(update) {
-  const task = dappConnectionWriteQueue.catch(() => {}).then(async () => {
+function runDappConnectionWrite(action) {
+  const task = dappConnectionWriteQueue.catch(() => {}).then(action);
+  dappConnectionWriteQueue = task;
+  return task;
+}
+
+function updateDappConnections(update, { allowWhileErasing = false } = {}) {
+  if (walletErasing && !allowWhileErasing) return Promise.reject(new Error('The wallet is being erased.'));
+  return runDappConnectionWrite(async () => {
     const stored = await chrome.storage.session.get(DAPP_CONNECTIONS_KEY);
     const current = stored[DAPP_CONNECTIONS_KEY] && typeof stored[DAPP_CONNECTIONS_KEY] === 'object'
       ? stored[DAPP_CONNECTIONS_KEY]
@@ -289,8 +322,6 @@ function updateDappConnections(update) {
     await chrome.storage.session.set({ [DAPP_CONNECTIONS_KEY]: next });
     return next;
   });
-  dappConnectionWriteQueue = task;
-  return task;
 }
 
 async function getDappConnections(sender) {
@@ -385,18 +416,19 @@ async function finishDappPayment(requestId, result, eraseGeneration = walletEras
 }
 
 async function hasSignedPaymentCommitment(requestId) {
-  const stored = await chrome.storage.local.get(SIGNED_DAPP_REQUESTS_KEY);
-  const signedRequests = stored[SIGNED_DAPP_REQUESTS_KEY] && typeof stored[SIGNED_DAPP_REQUESTS_KEY] === 'object'
-    ? stored[SIGNED_DAPP_REQUESTS_KEY]
-    : {};
-  if (signedRequests[requestId]) return true;
   try {
+    const stored = await chrome.storage.local.get(SIGNED_DAPP_REQUESTS_KEY);
+    const signedRequests = stored[SIGNED_DAPP_REQUESTS_KEY] && typeof stored[SIGNED_DAPP_REQUESTS_KEY] === 'object'
+      ? stored[SIGNED_DAPP_REQUESTS_KEY]
+      : {};
+    if (signedRequests[requestId]) return true;
     const locks = await getLocks();
     return Object.values(locks).some((lock) => lock.spendCommitment?.requestId === requestId
       && lock.spendCommitment.signedTransactionHex);
   } catch {
-    // The local commitment index keeps rejection safe while the wallet is locked.
-    return false;
+    // Keep an ambiguous request recoverable; storage failure must not discard a
+    // possibly signed transaction during tab or connection cleanup.
+    return true;
   }
 }
 
@@ -439,7 +471,7 @@ async function requestDappPayment(message, sender) {
   const admitted = pendingDappPaymentAdmissions.get(admissionKey);
   if (admitted) {
     await admitted.ready;
-    return requestDappPaymentOnce(message, sender, () => {});
+    return requestDappPayment(message, sender);
   }
   let releaseReady;
   const admission = { ready: new Promise((resolve) => { releaseReady = resolve; }) };
@@ -470,29 +502,6 @@ async function requestDappPaymentOnce(message, sender, releaseAdmission) {
   const amountSats = BigInt(amountText);
   if (amountSats < 1n || amountSats > 2_100_000_000_000_000n) throw new Error('Payment amount is outside the supported Bitcoin range.');
   const origin = new URL(sender.url).origin;
-  const existingEntry = [...pendingDappPayments.entries()].find(([, pending]) =>
-    pending.clientRequestId === clientRequestId && pending.origin === origin);
-  const existingRequestId = existingEntry?.[0];
-  const existingRequest = existingEntry?.[1];
-  if (existingRequest) {
-    if (!isValidSegwitAddress(submittedAddress, existingRequest.networkId)) {
-      throw new Error(`Enter a valid ${existingRequest.networkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'} SegWit recipient address.`);
-    }
-    if (existingRequest.address !== submittedAddress.toLowerCase()
-      || existingRequest.amountSats !== Number(amountSats)
-      || (message.networkId && existingRequest.networkId !== message.networkId)) {
-      throw new Error('This idempotencyKey is already being reviewed for a different payment.');
-    }
-    releaseAdmission();
-    return existingRequest.response || waitForPendingDappRequest(existingRequest);
-  }
-  const deliveredResult = await findDappPaymentResult(sender, clientRequestId, {
-    address: submittedAddress, amountSats: Number(amountSats), networkId: typeof message.networkId === 'string' ? message.networkId : null,
-  });
-  if (deliveredResult) {
-    releaseAdmission();
-    return deliveredResult;
-  }
   await dappConnectionWriteQueue.catch(() => {});
   const stored = await chrome.storage.session.get(DAPP_CONNECTIONS_KEY);
   const connections = stored[DAPP_CONNECTIONS_KEY] && typeof stored[DAPP_CONNECTIONS_KEY] === 'object'
@@ -506,6 +515,31 @@ async function requestDappPaymentOnce(message, sender, releaseAdmission) {
   }
   const address = canonicalDappPaymentAddress(submittedAddress, networkId);
   if (message.networkId && message.networkId !== networkId) throw new Error('The payment network does not match the connected Poqum network.');
+  const existingEntry = [...pendingDappPayments.entries()].find(([, pending]) =>
+    pending.clientRequestId === clientRequestId && pending.origin === origin);
+  const existingRequestId = existingEntry?.[0];
+  const existingRequest = existingEntry?.[1];
+  const deliveredResult = await findDappPaymentResult(sender, clientRequestId, {
+    address: submittedAddress, amountSats: Number(amountSats), networkId: typeof message.networkId === 'string' ? message.networkId : null,
+  });
+  if (deliveredResult) {
+    if (existingRequestId) await finishDappPayment(existingRequestId, deliveredResult);
+    releaseAdmission();
+    return deliveredResult;
+  }
+  if (existingRequest) {
+    if (existingRequest.tabId !== sender.tab.id) {
+      throw new Error('This payment key is already awaiting approval in another tab. Return to that tab or use a new key.');
+    }
+    if ((existingRequest.connectionId && existingRequest.connectionId !== connection.connectionId)
+      || existingRequest.address !== address
+      || existingRequest.amountSats !== Number(amountSats)
+      || (message.networkId && existingRequest.networkId !== message.networkId)) {
+      throw new Error('This idempotencyKey is already being reviewed for a different payment or connection.');
+    }
+    releaseAdmission();
+    return existingRequest.response || waitForPendingDappRequest(existingRequest);
+  }
   if ([...pendingDappPayments.values()].some((pending) => pending.tabId === sender.tab.id)) {
     throw new Error('A payment request is already open for this tab.');
   }
@@ -605,17 +639,27 @@ async function completeDappPayment(message, sender) {
     ? message.signedTransactionHex.toLowerCase()
     : null;
   if (!signedTransactionHex) throw new Error('Poqum returned an invalid signed transaction.');
-  const locks = await getLocks();
-  const commitment = Object.values(locks).find((lock) => lock.spendCommitment?.requestId === message.requestId
-    && lock.spendCommitment.txid === txid
-    && lock.spendCommitment.signedTransactionHex === signedTransactionHex);
-  if (!commitment) throw new Error('This signed payment is not recorded in the wallet. Sign it again before returning it to the site.');
-  const pending = pendingDappPayments.get(message.requestId);
-  if (!pending) throw new Error('This payment request has expired.');
-  const completion = { ok: true, txid, signedTransactionHex };
-  if (!await finishDappPayment(message.requestId, completion, eraseGeneration)) throw new Error('This payment request has expired.');
-  closePendingApprovalWindowFromWalletSurface(pending, sender);
-  return { completed: true, delivered: Boolean(completion.delivered) };
+  return runDappConnectionWrite(async () => {
+    const pending = pendingDappPayments.get(message.requestId);
+    if (!pending) throw new Error('This payment request has expired.');
+    const stored = await chrome.storage.session.get(DAPP_CONNECTIONS_KEY);
+    const connections = stored[DAPP_CONNECTIONS_KEY] && typeof stored[DAPP_CONNECTIONS_KEY] === 'object'
+      ? stored[DAPP_CONNECTIONS_KEY]
+      : {};
+    const connection = connections[pending.tabId];
+    if (connection?.origin !== pending.origin || (pending.connectionId && connection.connectionId !== pending.connectionId)) {
+      throw new Error('This site is no longer connected to Poqum. The signed transaction remains saved in the wallet.');
+    }
+    const locks = await getLocks();
+    const commitment = Object.values(locks).find((lock) => lock.spendCommitment?.requestId === message.requestId
+      && lock.spendCommitment.txid === txid
+      && lock.spendCommitment.signedTransactionHex === signedTransactionHex);
+    if (!commitment) throw new Error('This signed payment is not recorded in the wallet. Sign it again before returning it to the site.');
+    const completion = { ok: true, txid, signedTransactionHex };
+    if (!await finishDappPayment(message.requestId, completion, eraseGeneration)) throw new Error('This payment request has expired.');
+    closePendingApprovalWindowFromWalletSurface(pending, sender);
+    return { completed: true, delivered: Boolean(completion.delivered) };
+  });
 }
 
 async function rejectDappPayment(message, sender) {
@@ -717,30 +761,32 @@ async function getDappMessageDetails(message, sender) {
 async function approveDappMessage(message, sender) {
   await restorePendingDappRequests();
   if (!dappApprovalPage(sender)) throw new Error('Only the Poqum approval page can sign a message.');
-  const pending = pendingDappMessages.get(message.requestId);
-  if (!pending) throw new Error('This message request has expired.');
-  const stored = await chrome.storage.session.get(DAPP_CONNECTIONS_KEY);
-  const connections = stored[DAPP_CONNECTIONS_KEY] && typeof stored[DAPP_CONNECTIONS_KEY] === 'object'
-    ? stored[DAPP_CONNECTIONS_KEY]
-    : {};
-  const connection = connections[pending.tabId];
-  if (connection?.origin !== pending.origin || (pending.connectionId && connection.connectionId !== pending.connectionId)) {
-    throw new Error('This site is no longer connected to Poqum.');
-  }
-  if (typeof pending.resolve !== 'function') {
-    throw new Error('Return to the requesting dApp tab and retry before approving this message.');
-  }
-  const wallet = await readWallet();
-  if (!wallet.seed) throw new Error('This wallet has no recovery keyring for its separate identity key.');
-  const signed = signIdentityMessage(wallet.seed, pending.networkId, pending.message);
-  const signature = toBase64(signed.signatureBytes);
-  signed.signatureBytes.fill(0);
-  if (pendingDappMessages.get(message.requestId) !== pending) throw new Error('This message request has expired.');
-  if (!await finishDappMessage(message.requestId, { ok: true, signature, address: signed.address, type: 'ecdsa' })) {
-    throw new Error('This message request has expired.');
-  }
-  closePendingApprovalWindowFromWalletSurface(pending, sender);
-  return { signed: true };
+  return runDappConnectionWrite(async () => {
+    const pending = pendingDappMessages.get(message.requestId);
+    if (!pending) throw new Error('This message request has expired.');
+    const stored = await chrome.storage.session.get(DAPP_CONNECTIONS_KEY);
+    const connections = stored[DAPP_CONNECTIONS_KEY] && typeof stored[DAPP_CONNECTIONS_KEY] === 'object'
+      ? stored[DAPP_CONNECTIONS_KEY]
+      : {};
+    const connection = connections[pending.tabId];
+    if (connection?.origin !== pending.origin || (pending.connectionId && connection.connectionId !== pending.connectionId)) {
+      throw new Error('This site is no longer connected to Poqum.');
+    }
+    if (typeof pending.resolve !== 'function') {
+      throw new Error('Return to the requesting dApp tab and retry before approving this message.');
+    }
+    const wallet = await readWallet();
+    if (!wallet.seed) throw new Error('This wallet has no recovery keyring for its separate identity key.');
+    const signed = signIdentityMessage(wallet.seed, pending.networkId, pending.message);
+    const signature = toBase64(signed.signatureBytes);
+    signed.signatureBytes.fill(0);
+    if (pendingDappMessages.get(message.requestId) !== pending) throw new Error('This message request has expired.');
+    if (!await finishDappMessage(message.requestId, { ok: true, signature, address: signed.address, type: 'ecdsa' })) {
+      throw new Error('This message request has expired.');
+    }
+    closePendingApprovalWindowFromWalletSurface(pending, sender);
+    return { signed: true };
+  });
 }
 
 async function rejectDappMessage(message, sender) {
@@ -781,11 +827,17 @@ async function disconnectDappFromWallet(message, sender) {
   return { disconnected: true };
 }
 
-async function removeDappConnection(tabId) {
-  return updateDappConnections((connections) => {
-    delete connections[tabId];
+async function removeDappConnection(tabId, expectedConnectionId = null) {
+  let removed = null;
+  await updateDappConnections((connections) => {
+    const current = connections[tabId];
+    if (current && (!expectedConnectionId || current.connectionId === expectedConnectionId)) {
+      removed = current;
+      delete connections[tabId];
+    }
     return connections;
   });
+  return removed;
 }
 
 async function retryPendingDappCleanup(requestId, attempt = 0) {
@@ -862,7 +914,11 @@ chrome.tabs?.onUpdated?.addListener((tabId, changeInfo) => {
       const connection = stored[DAPP_CONNECTIONS_KEY]?.[tabId];
       let nextOrigin = '';
       try { nextOrigin = new URL(changeInfo.url).origin; } catch { /* Non-web navigation. */ }
-      if (connection && connection.origin !== nextOrigin) removeDappConnection(tabId).catch(() => {});
+      if (connection && connection.origin !== nextOrigin && typeof connection.connectionId === 'string') {
+        removeDappConnection(tabId, connection.connectionId)
+          .then((removed) => removed && invalidateDappConnectionRequests(tabId, connection.connectionId))
+          .catch(() => {});
+      }
     }).catch(() => {});
   }
 });
@@ -1214,7 +1270,15 @@ async function writeWallet(wallet) {
     .map((lock) => lock.spendCommitment)
     .filter((commitment) => typeof commitment?.requestId === 'string'
       && typeof commitment.signedTransactionHex === 'string')
-    .map((commitment) => [commitment.requestId, { txid: commitment.txid, signedAt: commitment.signedAt }]));
+    .map((commitment) => [commitment.requestId, {
+      txid: commitment.txid,
+      signedAt: commitment.signedAt,
+      origin: commitment.origin,
+      clientRequestId: commitment.clientRequestId,
+      destination: commitment.destination,
+      amountSats: commitment.amountSats,
+      networkId: commitment.networkId,
+    }]));
   await chrome.storage.local.set({
     [WALLET_KEY]: { ...config, iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)) },
     [SIGNED_DAPP_REQUESTS_KEY]: signedDappRequests,
@@ -1330,7 +1394,8 @@ async function eraseWallet() {
     cachedKey = null;
     await pendingDappWriteQueue.catch(() => {});
     await chrome.storage.local.remove([WALLET_KEY, LOCKS_KEY, HISTORY_KEY, SNAPSHOT_KEY, SIGNED_DAPP_REQUESTS_KEY, DAPP_PAYMENT_RESULTS_KEY]);
-    await chrome.storage.session.remove([SESSION_KEY, DAPP_CONNECTIONS_KEY, DAPP_PENDING_KEY]);
+    await updateDappConnections(() => ({}), { allowWhileErasing: true });
+    await chrome.storage.session.remove([SESSION_KEY, DAPP_PENDING_KEY]);
     for (const requestMap of Object.values(pendingDappMaps)) {
       for (const [requestId, pending] of requestMap) {
         requestMap.delete(requestId);
@@ -1769,7 +1834,7 @@ async function markSpendSigned(message, sender) {
     });
   };
   return typeof message.requestId === 'string'
-    ? runPendingDappAction('payment', message.requestId, recordCommitment)
+    ? runPendingDappAction('payment', message.requestId, () => runDappConnectionWrite(recordCommitment))
     : recordCommitment();
 }
 
@@ -1796,7 +1861,8 @@ async function markBroadcast(message) {
     const shouldUpgradeConfirmation = message.confirmed === true
       && selected.some((lock) => lock.spendCommitment.confirmed !== true);
     if (selected.every((lock) => lock.spendCommitment.state === 'broadcast'
-      && (lock.spentBy || lock.lock?.spent_by) === txid) && !shouldUpgradeConfirmation && !hasConfirmedStatus) {
+      && (lock.spentBy || lock.lock?.spent_by) === txid) && !shouldUpgradeConfirmation && !hasConfirmedStatus
+      && !Number.isSafeInteger(Number(message.checkedAt))) {
       return { lockIds: selected.map((lock) => lock.id), txid };
     }
     const spentAt = new Date().toISOString();
@@ -1806,7 +1872,12 @@ async function markBroadcast(message) {
       if (!alreadyMarkedSpent) lock.spentAt = spentAt;
       lock.lock.spent_by = txid;
       lock.spendCommitment.state = 'broadcast';
-      if (hasConfirmedStatus) {
+      const alreadyConfirmed = lock.spendCommitment.confirmed === true;
+      const checkedAt = Number(message.checkedAt);
+      if (Number.isSafeInteger(checkedAt) && checkedAt > Number(lock.spendCommitment.lastStatusCheckAt || 0)) {
+        lock.spendCommitment.lastStatusCheckAt = checkedAt;
+      }
+      if (hasConfirmedStatus && (message.confirmed || !alreadyConfirmed)) {
         lock.spendCommitment.confirmed = message.confirmed;
         lock.spendCommitment.blockHeight = message.confirmed === true && Number.isSafeInteger(Number(message.blockHeight))
           ? Number(message.blockHeight) : 0;

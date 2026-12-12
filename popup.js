@@ -83,6 +83,7 @@ let qrCameraResumePromise = null;
 let sendFeeEstimateSats = 1_100;
 let sendFeeRate = 1;
 let sendFeeEstimateReady = false;
+let sendRecoveryAvailable = false;
 let sendFeeEstimateRequestId = 0;
 let receiveCopyResetTimer = null;
 let refreshGeneration = 0;
@@ -1361,6 +1362,7 @@ async function refreshBalances() {
     await reconcileDappBroadcasts(lockList);
     await persistNetworkState(locks, historyNetworkId, activity);
     await loadLocks();
+    if (settingsDrawer.classList.contains('is-open') && !byId('drawer-addresses').hidden) renderDrawerAddresses();
     if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
       setRefreshIndicator(selectedNetworkFailures === 0 ? 'refreshed' : 'idle');
     }
@@ -1379,25 +1381,32 @@ async function reconcileDappBroadcasts(locks) {
     if (!commitments.has(commitment.txid)) commitments.set(commitment.txid, commitment);
   }
   const recentCommitments = [...commitments.values()]
-    .sort((a, b) => Date.parse(b.signedAt || '') - Date.parse(a.signedAt || ''))
+    .sort((a, b) => {
+      const lastCheckedA = Number(a.lastStatusCheckAt) || Date.parse(a.signedAt || '') || 0;
+      const lastCheckedB = Number(b.lastStatusCheckAt) || Date.parse(b.signedAt || '') || 0;
+      return lastCheckedA - lastCheckedB;
+    })
     .slice(0, 10);
   await Promise.allSettled(recentCommitments.map(async (commitment) => {
     const networkId = commitment.networkId;
     if (!apiBases[networkId]) return;
+    const lockIds = Array.isArray(commitment.lockIds) && commitment.lockIds.length
+      ? commitment.lockIds
+      : locks.filter((lock) => lock.spendCommitment?.txid === commitment.txid).map((lock) => lock.id);
+    const checkedAt = Date.now();
+    await sendMessage({ type: 'pqsb:mark-broadcast', lockIds, txid: commitment.txid, checkedAt });
     const status = await fetchJsonWithTimeout(
       `${apiBases[networkId]}/tx/${encodeURIComponent(commitment.txid)}/status`,
       7_000,
       'dApp transaction broadcast check',
     );
     if (typeof status?.confirmed !== 'boolean') return;
-    const lockIds = Array.isArray(commitment.lockIds) && commitment.lockIds.length
-      ? commitment.lockIds
-      : locks.filter((lock) => lock.spendCommitment?.txid === commitment.txid).map((lock) => lock.id);
     await sendMessage({
       type: 'pqsb:mark-broadcast',
       lockIds,
       txid: commitment.txid,
       confirmed: status.confirmed,
+      checkedAt,
       blockHeight: Number(status.block_height || 0),
       blockTime: Number(status.block_time || 0),
     });
@@ -1529,6 +1538,7 @@ function setStage(stage) {
   byId('send-summary').hidden = stage !== 'review';
   byId('sign-spend').hidden = stage !== 'review';
   byId('retry-submit').hidden = stage !== 'submitting' || !currentSpend?.submissionFailed;
+  byId('start-new-send').hidden = stage !== 'submitting' || !sendRecoveryAvailable;
   byId('done-send').hidden = stage !== 'broadcast';
   byId('sent-result').hidden = stage !== 'broadcast';
   byId('signing-progress').hidden = !['search', 'submitting'].includes(stage);
@@ -1779,9 +1789,10 @@ async function loadSendFeeEstimate(spend = currentSpend) {
   }
 }
 
-function openSend(preferredLockId = null) {
+function openSend(preferredLockId = null, { skipRecovery = false } = {}) {
   stopQrCamera();
-  const savedSpend = findSignedSpendRecovery();
+  const savedSpend = skipRecovery ? null : findSignedSpendRecovery();
+  sendRecoveryAvailable = Boolean(savedSpend);
   if (savedSpend) {
     activeNetworkId = savedSpend.networkId;
     currentSpend = savedSpend;
@@ -2650,6 +2661,10 @@ async function submitSignedSpend(spend) {
 }
 byId('retry-submit').addEventListener('click', () => {
   if (currentSpend?.submissionFailed) void submitSignedSpend(currentSpend);
+});
+byId('start-new-send').addEventListener('click', () => {
+  sendRecoveryAvailable = false;
+  openSend(null, { skipRecovery: true });
 });
 byId('done-send').addEventListener('click', () => {
   if (dappPaymentRequestId) window.close();
