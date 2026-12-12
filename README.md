@@ -67,6 +67,12 @@ Mempool.space first and fall back to Blockstream Esplora if it is unavailable.
 Recovery searches can also fall back to Blockstream Esplora. Both services can
 see queried addresses and the request IP.
 
+Opening Poqum from the browser toolbar grants temporary access to the active
+tab so the extension can inject its dApp provider there. The site receives no
+address until you approve the connection request. Poqum shares one fresh
+receiving address on the selected network; transaction signing and payments
+are not supported by this connection yet.
+
 ## Privacy and license
 
 See the [Privacy Policy](PRIVACY.md) for details about local storage, network

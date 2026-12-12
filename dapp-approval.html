@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Poqum request · Poqum</title>
+    <link rel="stylesheet" href="fonts/fonts.css">
+    <link rel="stylesheet" href="dapp-approval.css">
+    <script src="dapp-approval-surface.js"></script>
+    <script src="dapp-approval.js" defer></script>
+  </head>
+  <body>
+    <main class="approval">
+      <header class="site-header">
+        <div id="site-identity" class="site-identity">
+          <strong id="site-name">Checking site…</strong>
+          <code id="site-url"></code>
+        </div>
+        <span id="network-indicator" class="network-indicator" hidden><i aria-hidden="true"></i><span id="network-name"></span></span>
+      </header>
+
+      <section id="locked-view" class="locked-view" aria-label="Unlock Poqum Wallet">
+        <div class="locked-stack">
+          <div id="unlock-panel" class="security-panel unlock-panel">
+            <div class="security-hero">
+              <span class="security-mark"><video class="security-logo-animation" muted playsinline autoplay preload="auto" aria-hidden="true" poster="icons/pq-owl-app-icon-dark.svg"><source src="media/pq-splash-wink.mp4" type="video/mp4"></video></span>
+              <h1>Welcome back</h1>
+              <p>Enter your password to unlock Poqum Wallet.</p>
+            </div>
+            <div class="security-field">
+              <label for="unlock-password">Password</label>
+              <div class="security-input">
+                <input id="unlock-password" type="password" autocomplete="current-password" placeholder="Password">
+                <button id="password-visibility" class="password-visibility" type="button" aria-label="Show password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
+            </div>
+            <p id="unlock-error" class="security-error" role="alert" hidden></p>
+            <button id="unlock-button" class="security-primary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.5-2"/></svg><span>Unlock wallet</span></button>
+          </div>
+          <button id="reject-locked" class="secondary locked-reject" type="button">Reject</button>
+        </div>
+      </section>
+
+      <section id="content" class="content" aria-labelledby="page-title" hidden>
+        <p id="request-kind" class="eyebrow">Connection request</p>
+        <h1 id="page-title">Connect to this site?</h1>
+        <p id="site-intro" class="intro">This site wants to connect to your wallet.</p>
+
+        <section id="permissions" class="permissions" aria-labelledby="permissions-heading">
+          <h2 id="permissions-heading">This site will be able to</h2>
+          <ul>
+            <li><span class="check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg></span><span>Access one fresh receiving address on this network</span></li>
+            <li><span class="check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg></span><span>Look up public activity associated with that address</span></li>
+          </ul>
+        </section>
+
+        <aside id="connection-safety-note" class="safety-note">
+          <svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.3-8 10-4.6-1.7-8-5-8-10V6l8-3Z"/></svg>
+          <p>This connection can’t sign or send transactions. Poqum never shares your private keys or recovery phrase.</p>
+        </aside>
+
+        <section id="message-request" class="message-request" aria-labelledby="message-heading" hidden>
+          <div class="message-card">
+            <h2 id="message-heading">Message</h2>
+            <pre id="message-text" class="message-text"></pre>
+          </div>
+          <aside class="message-safety-note">
+            <svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.3-8 10-4.6-1.7-8-5-8-10V6l8-3Z"/></svg>
+            <p><strong>This signature can’t spend your PQSB vaults.</strong> It uses a separate Bitcoin identity key, not one of your vault keys.</p>
+          </aside>
+          <p class="signature-format">Signature format <strong>Bitcoin message · ECDSA</strong></p>
+        </section>
+
+        <p id="empty-state" class="empty-state" hidden>No fresh receiving address is available on this network. Create one in Poqum, then try again.</p>
+        <p id="error" class="error" role="alert" hidden></p>
+      </section>
+
+      <footer id="actions" class="actions" hidden>
+        <button id="reject" class="secondary" type="button">Reject</button>
+        <button id="approve" class="primary" type="button" disabled hidden>Connect</button>
+      </footer>
+    </main>
+  </body>
+</html>

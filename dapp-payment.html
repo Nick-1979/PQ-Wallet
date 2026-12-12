@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Approve payment · Poqum</title>
+    <link rel="stylesheet" href="fonts/fonts.css">
+    <link rel="stylesheet" href="dapp-payment.css">
+    <script src="dapp-payment-surface.js"></script>
+    <script type="module" src="dapp-payment.js"></script>
+  </head>
+  <body>
+    <main id="payment-app" class="payment-app">
+      <header class="payment-header">
+        <div class="site-identity">
+          <span id="site-mark" class="site-mark" aria-hidden="true">?</span>
+          <span class="site-copy">
+            <strong id="site-name">Payment request</strong>
+            <code id="site-origin">Checking site…</code>
+          </span>
+        </div>
+        <span id="network" class="network"><i></i><span>Checking…</span></span>
+      </header>
+
+      <section id="payment-content" class="payment-content" aria-labelledby="page-title">
+        <div id="heading-block" class="heading-block">
+          <p class="eyebrow">Payment request</p>
+          <h1 id="page-title">Approve this payment?</h1>
+          <p id="request-description" class="description">This site asks you to sign a payment.</p>
+        </div>
+
+        <section id="amount-block" class="amount-block" aria-label="Payment amount">
+          <div class="amount-line"><strong id="amount-sats">—</strong><span>sats</span></div>
+          <p id="amount-coin" class="amount-coin"></p>
+          <p id="amount-fiat" class="amount-fiat" hidden></p>
+        </section>
+
+        <section id="details-card" class="details-card" aria-label="Payment details">
+          <div class="detail-group">
+            <span class="detail-label">To</span>
+            <code id="recipient" class="recipient"></code>
+          </div>
+          <div class="separator"></div>
+          <div class="detail-row"><span>Change</span><strong>Back to a new vault address (yours)</strong></div>
+          <div class="detail-row"><span>Network fee</span><span class="fee-value"><strong id="network-fee">Checking…</strong><button id="retry-fee" class="fee-retry" type="button" hidden>Retry</button></span></div>
+          <details class="advanced-details">
+            <summary>Advanced details</summary>
+            <div class="advanced-content">
+              <div class="detail-row"><span>Network</span><strong id="advanced-network">—</strong></div>
+              <div id="vault-count-row" class="detail-row" hidden><span>Funding vaults</span><strong id="vault-count"></strong></div>
+              <div id="change-address-row" class="detail-row" hidden><span>Your change address</span><code id="change-address"></code></div>
+            </div>
+          </details>
+        </section>
+
+        <aside id="warning" class="warning" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 21H2L12 3Z"></path><path d="M12 9v5m0 3h.01"></path></svg>
+          <span>First payment to this address from this wallet. Check the start and end.</span>
+        </aside>
+
+        <aside id="review-disclosure" class="review-disclosure" hidden>
+          Reviewing checks your vault addresses with public Bitcoin explorers and creates a fresh change vault. Nothing is signed until you approve. Rejecting afterward cannot undo those lookups or vault creation.
+        </aside>
+
+        <section id="unlock-panel" class="unlock-panel" hidden>
+          <div class="unlock-brand">
+            <span class="unlock-logo"><video muted playsinline autoplay preload="auto" poster="icons/pq-owl-app-icon-dark.svg" aria-hidden="true"><source src="media/pq-splash-wink.mp4" type="video/mp4"></video></span>
+            <h1>Welcome back</h1>
+            <p>Enter your password to unlock Poqum Wallet.</p>
+          </div>
+          <div class="unlock-field">
+            <label for="unlock-password">Password</label>
+            <div class="unlock-input">
+              <input id="unlock-password" type="password" autocomplete="current-password" placeholder="Password">
+              <button id="unlock-password-visibility" class="password-visibility" type="button" aria-label="Show password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+            </div>
+          </div>
+          <p id="unlock-error" class="unlock-error" role="alert" hidden></p>
+          <button id="unlock-button" class="primary unlock-submit" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 7.5-2"></path></svg><span>Unlock wallet</span></button>
+          <button id="reject-locked-button" class="secondary reject-locked" type="button">Reject payment</button>
+        </section>
+
+        <section id="progress-panel" class="progress-panel" aria-live="polite" hidden>
+          <div class="progress-heading">
+            <p class="eyebrow">Payment request</p>
+            <h2 id="progress-title">Signing your payment</h2>
+            <p id="progress-message" class="description"></p>
+          </div>
+          <div class="progress-summary">
+            <div class="progress-summary-row"><span>Sending</span><strong id="progress-amount">—</strong></div>
+            <div class="progress-summary-row"><span>To</span><code id="progress-recipient">—</code></div>
+            <div class="progress-summary-row"><span>Network fee</span><strong id="progress-fee">—</strong></div>
+          </div>
+          <div class="progress-center">
+            <div class="progress-orbit"><span></span><b aria-hidden="true">↗</b></div>
+            <div class="progress-status">
+              <strong>Finding a valid PQSB spend</strong>
+              <span>Keep this window open. This can take a moment.</span>
+            </div>
+          </div>
+          <div class="progress-metrics">
+            <div><span>Tries</span><strong id="progress-count">0</strong></div>
+            <div><span>Elapsed</span><strong id="progress-elapsed">00:00</strong></div>
+          </div>
+        </section>
+
+        <section id="error-panel" class="error-panel" role="alert" hidden>
+          <p id="error-message"></p>
+          <button id="retry-button" class="text-button" type="button" hidden>Try again</button>
+        </section>
+
+        <section id="success-panel" class="success-panel" aria-live="polite" hidden>
+          <span class="success-mark" aria-hidden="true">✓</span>
+          <h2 id="success-title">Payment signed</h2>
+          <p id="success-message">The transaction was submitted and the site was notified.</p>
+          <code id="success-txid"></code>
+        </section>
+      </section>
+
+      <footer class="payment-actions" id="payment-actions">
+        <button id="reject-button" class="secondary" type="button">Reject</button>
+        <button id="approve-button" class="primary" type="button" disabled>Approve &amp; sign</button>
+        <button id="cancel-search-button" class="secondary" type="button" hidden>Cancel</button>
+        <button id="close-button" class="primary" type="button" hidden>Close</button>
+      </footer>
+    </main>
+  </body>
+</html>

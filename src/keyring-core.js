@@ -1,6 +1,11 @@
 import { mnemonicToSeedWebcrypto, validateMnemonic, wordlist } from './bip39.js';
 import { HDKey } from '@scure/bip32';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { ripemd160 } from '@noble/hashes/legacy.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { base58check } from '@scure/base';
 
+const bitcoinBase58check = base58check(sha256);
 const DERIVATION_VERSION = 1;
 const PURPOSE = 10016;
 const NETWORK_PATHS = Object.freeze({
@@ -54,6 +59,61 @@ export function deriveVaultEntropy(seedHex, params) {
     root?.wipePrivateData();
     seed.fill(0);
   }
+}
+
+export function signIdentityMessage(seedHex, networkId, message) {
+  if (typeof seedHex !== 'string' || !/^[0-9a-f]{128}$/i.test(seedHex)) {
+    throw new Error('This wallet keyring is invalid. Restore it from a backup.');
+  }
+  if (typeof message !== 'string' || message.length === 0 || message.length > 4096) {
+    throw new Error('A signed message must contain between 1 and 4,096 characters.');
+  }
+  const network = NETWORK_PATHS[networkId];
+  if (!network) throw new Error('Choose a supported Bitcoin network before signing a message.');
+  const messageBytes = new TextEncoder().encode(message);
+  if (messageBytes.length > 4096) throw new Error('A signed message must be no larger than 4 KB.');
+
+  const seed = Uint8Array.from(seedHex.match(/../g), (byte) => Number.parseInt(byte, 16));
+  let root;
+  let child;
+  let privateKey;
+  try {
+    root = HDKey.fromMasterSeed(seed);
+    child = root.derive(`m/44'/${network.coinType}'/0'/0/0`);
+    privateKey = child.privateKey;
+    const publicKey = child.publicKey;
+    if (!privateKey || privateKey.length !== 32 || !publicKey) {
+      throw new Error('Could not derive the wallet identity key.');
+    }
+
+    const magic = new TextEncoder().encode('Bitcoin Signed Message:\n');
+    const compactSize = (length) => length < 253
+      ? Uint8Array.of(length)
+      : Uint8Array.of(253, length & 255, length >>> 8 & 255);
+    const payload = concatBytes(compactSize(magic.length), magic, compactSize(messageBytes.length), messageBytes);
+    const digest = sha256(sha256(payload));
+    const recovered = secp256k1.sign(digest, privateKey, { prehash: false, format: 'recovered' });
+    const signatureBytes = concatBytes(Uint8Array.of(31 + recovered[0]), recovered.subarray(1));
+    const addressVersion = network.coinType === 0 ? 0 : 111;
+    const address = bitcoinBase58check.encode(concatBytes(Uint8Array.of(addressVersion), ripemd160(sha256(publicKey))));
+    return { address, signatureBytes };
+  } finally {
+    privateKey?.fill(0);
+    child?.wipePrivateData();
+    root?.wipePrivateData();
+    seed.fill(0);
+    messageBytes.fill(0);
+  }
+}
+
+function concatBytes(...arrays) {
+  const result = new Uint8Array(arrays.reduce((length, array) => length + array.length, 0));
+  let offset = 0;
+  for (const array of arrays) {
+    result.set(array, offset);
+    offset += array.length;
+  }
+  return result;
 }
 
 export function keyringFormat(seedHex, vaults = {}, nextIndex = 0) {
