@@ -1,6 +1,33 @@
 const $ = (id) => document.getElementById(id);
 let provider = null;
 let connectedAddress = '';
+const paymentRetryKeys = new Map();
+
+function safeRetryKeyGet(key) {
+  try {
+    const stored = sessionStorage.getItem(key);
+    if (stored) paymentRetryKeys.set(key, stored);
+    return stored || paymentRetryKeys.get(key) || null;
+  } catch {
+    return paymentRetryKeys.get(key) || null;
+  }
+}
+
+function safeRetryKeySet(key, value) {
+  paymentRetryKeys.set(key, value);
+  try { sessionStorage.setItem(key, value); } catch { /* The in-memory key still supports retries in this page. */ }
+}
+
+function safeRetryKeyRemove(key) {
+  paymentRetryKeys.delete(key);
+  try { sessionStorage.removeItem(key); } catch { /* A successful wallet result must not become a reported failure. */ }
+}
+
+function canonicalRecipientForRetry(address) {
+  return address === address.toUpperCase() || address === address.toLowerCase()
+    ? address.toLowerCase()
+    : address;
+}
 
 function discoverProvider() {
   if (window.poqum && typeof window.poqum === 'object') return { api: window.poqum, name: 'Poqum' };
@@ -81,23 +108,24 @@ async function signMessage() {
 async function sendPayment() {
   renderProvider();
   if (!provider || !connectedAddress) return;
-  const recipient = $('recipient').value.trim();
+  const submittedRecipient = $('recipient').value.trim();
+  const recipient = canonicalRecipientForRetry(submittedRecipient);
   const amount = Number($('amount').value);
   if (!recipient || !Number.isSafeInteger(amount) || amount < 1) return log('Enter a recipient and a positive whole number of sats.');
   try {
     const retryKeyStorage = `poqum-payment-retry:${recipient}:${amount}`;
-    let idempotencyKey = sessionStorage.getItem(retryKeyStorage);
+    let idempotencyKey = safeRetryKeyGet(retryKeyStorage);
     if (!idempotencyKey) {
       idempotencyKey = crypto.randomUUID();
-      sessionStorage.setItem(retryKeyStorage, idempotencyKey);
+      safeRetryKeySet(retryKeyStorage, idempotencyKey);
     }
     let result;
-    if (typeof provider.api.sendBitcoin === 'function') result = await provider.api.sendBitcoin(recipient, amount, { idempotencyKey });
+    if (typeof provider.api.sendBitcoin === 'function') result = await provider.api.sendBitcoin(submittedRecipient, amount, { idempotencyKey });
     else if (typeof provider.api.request === 'function') {
-      result = await provider.api.request('sendTransfer', { recipients: [{ address: recipient, amountSats: BigInt(amount) }], senderAddress: connectedAddress, network: { type: 'Testnet' }, idempotencyKey });
+      result = await provider.api.request('sendTransfer', { recipients: [{ address: submittedRecipient, amountSats: BigInt(amount) }], senderAddress: connectedAddress, network: { type: 'Testnet' }, idempotencyKey });
       if (result?.status === 'error') throw new Error(result.error?.message || 'Payment was rejected.');
     } else throw new Error('Payments are not supported by this provider.');
-    sessionStorage.removeItem(retryKeyStorage);
+    safeRetryKeyRemove(retryKeyStorage);
     log(result?.signedTransactionHex
       ? 'Signed transaction returned to the dApp. It can now broadcast it.'
       : 'Wallet returned a payment result.', result);

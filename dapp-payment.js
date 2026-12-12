@@ -1,4 +1,5 @@
 import { isValidSegwitAddress } from './src/bitcoin-address.js';
+import { chooseDappPaymentInputs } from './src/dapp-payment-planner.js';
 
 const byId = (id) => document.getElementById(id);
 const requestId = new URLSearchParams(location.search).get('request');
@@ -111,29 +112,6 @@ function estimateFee(locks) {
   return Math.max(1_000, Math.ceil(feeRate * Math.ceil((stripped * 4 + witness) / 4)));
 }
 
-function supportsMulti(lock) {
-  return Number(lock.signatureVersion || lock.lock?.signatureVersion || 1) === 2
-    && Number(lock.lock?.sighashType || 1) === 0x81;
-}
-
-function chooseInputs(locks, amountSats) {
-  const spendable = locks.filter((lock) => !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment
-    && Array.isArray(lock.confirmedUtxos) && lock.confirmedUtxos.length === 1)
-    .sort((a, b) => b.confirmedUtxos[0].value - a.confirmedUtxos[0].value);
-  const compatible = spendable.filter(supportsMulti);
-  const enough = spendable.find((lock) => lock.confirmedUtxos[0].value >= amountSats + estimateFee([lock]) + 546);
-  if (enough) return { locks: [enough], total: enough.confirmedUtxos[0].value, fee: estimateFee([enough]) };
-  const selected = [];
-  let total = 0;
-  for (const lock of compatible) {
-    selected.push(lock);
-    total += lock.confirmedUtxos[0].value;
-    const fee = estimateFee(selected);
-    if (total >= amountSats + fee + 546) return { locks: selected, total, fee };
-  }
-  throw new Error('There isn’t enough confirmed money in compatible vaults for this payment and its fee.');
-}
-
 function setNetwork(networkId) {
   const testnet = networkId !== 'mainnet';
   byId('network').classList.toggle('testnet', testnet);
@@ -230,7 +208,11 @@ async function prepareReview() {
       if (!result?.ok) throw new Error(result?.error || 'Could not refresh a vault output.');
       return { ...lock, confirmedUtxos: utxos };
     }));
-    const plan = chooseInputs(refreshed, details.amountSats);
+    const plan = chooseDappPaymentInputs(refreshed, details.amountSats, {
+      estimateFee,
+      supportsMulti: (lock) => Number(lock.signatureVersion || lock.lock?.signatureVersion || 1) === 2
+        && Number(lock.lock?.sighashType || 1) === 0x81,
+    });
     if (plan.fee > 20_000) throw new Error('The network fee is too high for this payment right now. Try again later.');
     const changeSats = plan.total - details.amountSats - plan.fee;
     if (changeSats < 546) throw new Error('This payment leaves too little for a fresh change vault after the fee.');

@@ -89,6 +89,7 @@ let refreshGeneration = 0;
 let btcUsdPrice = 0;
 let bitcoinPriceRequest = null;
 let connectedDappTabId = null;
+let connectedDappConnectionId = null;
 let connectedDappHostname = null;
 let connectedDappBadgeGeneration = 0;
 let dappPaymentRequestId = new URLSearchParams(location.search).get('surface') === 'dapp-payment'
@@ -146,28 +147,6 @@ async function refreshConnectedDappBadge() {
   if (!control || !badge) return;
   try {
     const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (Number.isInteger(activeTab?.id) && /^https?:\/\//i.test(activeTab.url || '')) {
-      try {
-        const [pageState] = await chrome.scripting.executeScript({
-          target: { tabId: activeTab.id },
-          world: 'MAIN',
-          func: () => {
-            const provider = window.poqum?.isPoqum ? window.poqum : window.unisat?.isPoqum ? window.unisat : null;
-            return { detected: Boolean(provider), connected: Boolean(provider?.isConnected), origin: location.origin };
-          },
-        });
-        if (generation !== connectedDappBadgeGeneration) return;
-        if (pageState?.result?.detected) {
-          if (pageState.result.connected) {
-            renderDappConnectionBadge(pageState.result.origin, activeTab.id);
-            return;
-          }
-        }
-      } catch {
-        // The toolbar's activeTab grant may not cover this page; try the session record below.
-      }
-    }
-
     const result = await sendMessage({ type: 'pqsb:get-dapp-connections' });
     if (generation !== connectedDappBadgeGeneration) return;
     const connections = result?.ok && Array.isArray(result.connections) ? result.connections : [];
@@ -176,20 +155,22 @@ async function refreshConnectedDappBadge() {
       closeDappConnectionMenu();
       control.hidden = true;
       connectedDappTabId = null;
+      connectedDappConnectionId = null;
       connectedDappHostname = null;
       return;
     }
-    renderDappConnectionBadge(connection.origin, connection.tabId);
+    renderDappConnectionBadge(connection.origin, connection.tabId, connection.connectionId);
   } catch {
     if (generation !== connectedDappBadgeGeneration) return;
     closeDappConnectionMenu();
     control.hidden = true;
     connectedDappTabId = null;
+    connectedDappConnectionId = null;
     connectedDappHostname = null;
   }
 }
 
-function renderDappConnectionBadge(origin, tabId) {
+function renderDappConnectionBadge(origin, tabId, connectionId) {
   const control = byId('dapp-connection-control');
   const badge = byId('dapp-connection-badge');
   if (!control || !badge) return;
@@ -197,11 +178,13 @@ function renderDappConnectionBadge(origin, tabId) {
     const hostname = new URL(origin).hostname.replace(/^www\./i, '');
     if (!hostname) throw new Error('Invalid dApp origin.');
     const nextTabId = Number.isInteger(tabId) ? tabId : null;
-    if (connectedDappTabId !== nextTabId || connectedDappHostname !== hostname) closeDappConnectionMenu();
+    if (connectedDappTabId !== nextTabId || connectedDappHostname !== hostname
+      || connectedDappConnectionId !== connectionId) closeDappConnectionMenu();
     byId('dapp-connection-mark').textContent = hostname.charAt(0).toUpperCase();
     byId('dapp-connection-name').textContent = hostname;
     byId('dapp-connection-menu-site').textContent = hostname;
     connectedDappTabId = nextTabId;
+    connectedDappConnectionId = typeof connectionId === 'string' ? connectionId : null;
     connectedDappHostname = hostname;
     badge.setAttribute('aria-label', `Connected to ${hostname}`);
     badge.title = `Connected to ${hostname}`;
@@ -210,6 +193,7 @@ function renderDappConnectionBadge(origin, tabId) {
     closeDappConnectionMenu();
     control.hidden = true;
     connectedDappTabId = null;
+    connectedDappConnectionId = null;
     connectedDappHostname = null;
   }
 }
@@ -246,8 +230,12 @@ byId('dapp-disconnect').addEventListener('click', async () => {
   const button = byId('dapp-disconnect');
   button.disabled = true;
   try {
-    if (!Number.isInteger(connectedDappTabId)) throw new Error('Could not find the connected site tab.');
-    const result = await sendMessage({ type: 'pqsb:dapp-disconnect-from-wallet', tabId: connectedDappTabId });
+    if (!Number.isInteger(connectedDappTabId) || !connectedDappConnectionId) throw new Error('Refresh the connected site details and try again.');
+    const result = await sendMessage({
+      type: 'pqsb:dapp-disconnect-from-wallet',
+      tabId: connectedDappTabId,
+      connectionId: connectedDappConnectionId,
+    });
     if (!result?.ok) throw new Error(result?.error || 'Could not disconnect this site.');
     closeDappConnectionMenu();
     await refreshConnectedDappBadge();
@@ -1370,6 +1358,7 @@ async function refreshBalances() {
       savedHistory[historyNetworkId] = activity;
       await chrome.storage.local.set({ [HISTORY_KEY]: savedHistory });
     }
+    await reconcileDappBroadcasts(lockList);
     await persistNetworkState(locks, historyNetworkId, activity);
     await loadLocks();
     if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) {
@@ -1379,6 +1368,40 @@ async function refreshBalances() {
     if (requestId === refreshGeneration && activeNetworkId === historyNetworkId) setRefreshIndicator('idle');
     showBalanceStatus(error instanceof Error ? error.message : 'Could not refresh balances.');
   }
+}
+
+async function reconcileDappBroadcasts(locks) {
+  const commitments = new Map();
+  for (const lock of locks) {
+    const commitment = lock.spendCommitment;
+    if (!commitment?.requestId || !['signed', 'broadcast'].includes(commitment.state)
+      || commitment.confirmed === true || !commitment.txid) continue;
+    if (!commitments.has(commitment.txid)) commitments.set(commitment.txid, commitment);
+  }
+  const recentCommitments = [...commitments.values()]
+    .sort((a, b) => Date.parse(b.signedAt || '') - Date.parse(a.signedAt || ''))
+    .slice(0, 10);
+  await Promise.allSettled(recentCommitments.map(async (commitment) => {
+    const networkId = commitment.networkId;
+    if (!apiBases[networkId]) return;
+    const status = await fetchJsonWithTimeout(
+      `${apiBases[networkId]}/tx/${encodeURIComponent(commitment.txid)}/status`,
+      7_000,
+      'dApp transaction broadcast check',
+    );
+    if (typeof status?.confirmed !== 'boolean') return;
+    const lockIds = Array.isArray(commitment.lockIds) && commitment.lockIds.length
+      ? commitment.lockIds
+      : locks.filter((lock) => lock.spendCommitment?.txid === commitment.txid).map((lock) => lock.id);
+    await sendMessage({
+      type: 'pqsb:mark-broadcast',
+      lockIds,
+      txid: commitment.txid,
+      confirmed: status.confirmed,
+      blockHeight: Number(status.block_height || 0),
+      blockTime: Number(status.block_time || 0),
+    });
+  }));
 }
 
 async function createVault({ reveal = true } = {}) {
@@ -1512,11 +1535,11 @@ function setStage(stage) {
   const submitting = stage === 'submitting';
   const paymentSite = dappPaymentDetails ? new URL(dappPaymentDetails.origin).host : '';
   byId('submit-progress-title').textContent = submitting
-    ? dappPaymentRequestId ? 'Sending payment' : 'Submitting transaction'
+    ? dappPaymentRequestId ? 'Returning signed transaction' : 'Submitting transaction'
     : 'Finding a valid PQSB spend';
   byId('signing-status-message').textContent = submitting
     ? dappPaymentRequestId
-      ? `Submitting the transaction and notifying ${paymentSite} when the network accepts it.`
+      ? `Sending the signed transaction to ${paymentSite}. The dApp will broadcast it.`
       : 'Signing and sending to the network. Almost there.'
     : dappPaymentRequestId
       ? 'Searching PQSB transaction values for the payment you approved. Keep this window open.'
@@ -2481,6 +2504,10 @@ byId('sign-spend').addEventListener('click', async () => {
         feeSats: spend.feeSats,
       });
       if (!commitment?.ok) throw new Error(commitment?.error || 'Could not save the signed transaction commitment.');
+      if (dappPaymentRequestId) {
+        await returnDappSignedSpend(spend);
+        return;
+      }
       await submitSignedSpend(spend);
       return;
     }
@@ -2493,6 +2520,28 @@ byId('sign-spend').addEventListener('click', async () => {
     button.disabled = false;
   }
 });
+
+async function returnDappSignedSpend(spend) {
+  if (!spend?.signedTx || currentSpend !== spend || !dappPaymentRequestId) return;
+  setStage('submitting');
+  const completion = await sendMessage({
+    type: 'pqsb:dapp-payment-complete',
+    requestId: dappPaymentRequestId,
+    txid: spend.txid,
+    signedTransactionHex: spend.signedTx,
+  });
+  if (!completion?.ok) throw new Error(completion?.error || 'Could not return the signed transaction to the dApp. The exact signed transaction remains saved in Poqum.');
+  byId('sent-txid').textContent = spend.txid;
+  byId('sent-explorer').href = `${explorerTxBases[spend.lock.networkId]}${spend.txid}`;
+  byId('sent-result').querySelector('.sent-hero h2').textContent = 'Signed transaction returned';
+  byId('sent-description').textContent = completion.delivered
+    ? `${new URL(dappPaymentDetails.origin).host} received the signed transaction and can broadcast it. It is not confirmed yet.`
+    : 'The signed transaction is saved. The dApp can retrieve this exact transaction by retrying with the same idempotency key.';
+  setStage('broadcast');
+  setSendStatus(completion.delivered
+    ? 'Signed transaction returned to the dApp. The dApp controls broadcast.'
+    : 'Signed transaction saved for recovery. Retry from the dApp with the same request key.', true);
+}
 
 async function submitSignedSpend(spend) {
   if (!spend?.signedTx || currentSpend !== spend) return;
@@ -2507,15 +2556,32 @@ async function submitSignedSpend(spend) {
     const base = apiBases[spend.lock.networkId];
     let submittedTxid = spend.txid;
     if (!spend.networkAccepted) {
-      const response = await fetch(`${base}/tx`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: spend.signedTx });
-      submittedTxid = (await response.text()).trim().toLowerCase();
-      if (!response.ok) {
-        // A retry can reach the explorer after the first POST was accepted but
-        // its response was lost. Confirm this exact signed txid is already known.
-        const statusResponse = await fetch(`${base}/tx/${spend.txid}/status`, { cache: 'no-store' }).catch(() => null);
-        const status = statusResponse?.ok ? await statusResponse.json().catch(() => null) : null;
-        if (statusResponse?.ok && typeof status?.confirmed === 'boolean') submittedTxid = spend.txid;
-        else throw new Error(`Mempool.space returned HTTP ${response.status}: ${submittedTxid.slice(0, 180)}`);
+      let submitFailure = null;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const response = await fetch(`${base}/tx`, {
+          method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: spend.signedTx, signal: controller.signal,
+        });
+        submittedTxid = (await response.text()).trim().toLowerCase();
+        if (!response.ok) submitFailure = new Error(`Mempool.space returned HTTP ${response.status}: ${submittedTxid.slice(0, 180)}`);
+      } catch (error) {
+        submitFailure = error;
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (submitFailure) {
+        // A retry can reach the explorer after the first POST was accepted but its
+        // response was lost. Only this exact txid can recover the submitted state.
+        try {
+          const status = await fetchJsonWithTimeout(`${base}/tx/${encodeURIComponent(spend.txid)}/status`, 8_000, 'signed transaction recovery');
+          if (typeof status?.confirmed !== 'boolean') throw submitFailure;
+          submittedTxid = spend.txid;
+          spend.submissionStatus = status;
+        } catch {
+          if (controller.signal.aborted) throw new Error('Mempool.space timed out while submitting. Retry to check whether this exact transaction was accepted.');
+          throw submitFailure;
+        }
       }
       if (submittedTxid !== spend.txid) throw new Error('Explorer returned a different transaction ID than the signed transaction.');
       spend.networkAccepted = true;
@@ -2524,6 +2590,11 @@ async function submitSignedSpend(spend) {
       type: 'pqsb:mark-broadcast',
       lockIds: spend.inputs.map((input) => input.lock.id),
       txid: submittedTxid,
+      ...(typeof spend.submissionStatus?.confirmed === 'boolean' ? {
+        confirmed: spend.submissionStatus.confirmed,
+        blockHeight: Number(spend.submissionStatus.block_height || 0),
+        blockTime: Number(spend.submissionStatus.block_time || 0),
+      } : {}),
     });
     if (!marked?.ok) throw new Error(marked?.error || 'Submitted, but the local vault status could not be updated.');
     const sentHistoryItem = spend.recoveryMetadataAvailable === false ? null : {
@@ -2534,8 +2605,9 @@ async function submitSignedSpend(spend) {
       netSats: -(Number(spend.recipientSats) + Number(spend.feeSats)),
       destination: spend.destination?.toLowerCase(),
       feeSats: Number(spend.feeSats),
-      confirmed: false,
-      blockTime: 0,
+      confirmed: spend.submissionStatus?.confirmed === true,
+      blockHeight: Number(spend.submissionStatus?.block_height || 0),
+      blockTime: Number(spend.submissionStatus?.block_time || 0),
       firstSeen: Date.now(),
     };
     const selfTransfer = sentHistoryItem && allLocks.some((lock) => lock.networkId === spend.lock.networkId
@@ -2557,30 +2629,14 @@ async function submitSignedSpend(spend) {
       storageWriteQueue = storageWriteQueue.catch(() => {}).then(() => chrome.storage.local.set({ [SNAPSHOT_KEY]: networkSnapshots }));
       await storageWriteQueue;
     }
-    let dappCompleted = true;
-    if (dappPaymentRequestId) {
-      const completion = await sendMessage({
-        type: 'pqsb:dapp-payment-complete',
-        requestId: dappPaymentRequestId,
-        txid: submittedTxid,
-        signedTransactionHex: spend.signedTx,
-      });
-      dappCompleted = Boolean(completion?.ok);
-    }
     byId('sent-txid').textContent = submittedTxid;
     byId('sent-explorer').href = `${explorerTxBases[spend.lock.networkId]}${submittedTxid}`;
     byId('send-error-text').textContent = '';
     byId('send-error').className = 'flow-status';
     setStage('broadcast');
-    if (dappPaymentRequestId) byId('sent-result').querySelector('.sent-hero h2').textContent = 'Payment submitted';
-    setSendStatus(dappPaymentRequestId && dappCompleted
-      ? 'Payment submitted. The transaction is not confirmed yet.'
+    setSendStatus(spend.submissionStatus?.confirmed === true
+      ? 'Transaction confirmed by the network.'
       : 'Submitted to Mempool.space. Submission is not confirmation.', true);
-    if (dappPaymentRequestId) {
-      byId('sent-description').textContent = dappCompleted
-        ? `The transaction was submitted and ${new URL(dappPaymentDetails.origin).host} was notified. It is not confirmed yet.`
-        : 'The payment was submitted, but the site did not receive the result. Check the transaction ID below.';
-    }
     await refreshBalances();
   } catch (error) {
     if (currentSpend !== spend) return;
@@ -2864,10 +2920,17 @@ function renderDrawerAddresses() {
     address.textContent = lock.address || '';
     const balance = document.createElement('div');
     balance.className = 'drawer-address-balance';
+    const commitmentStatus = lock.spendCommitment?.confirmed === true
+      ? `confirmed${lock.spendCommitment.blockHeight ? ` · block ${lock.spendCommitment.blockHeight}` : ''}`
+      : lock.spendCommitment?.confirmed === false
+        ? 'seen by network · unconfirmed'
+        : lock.spendCommitment?.state === 'broadcast' && !lock.spendCommitment.requestId
+          ? 'submitted · confirmation not checked'
+          : 'broadcast status unknown';
     balance.textContent = state === 'spent'
-      ? 'Spent · never receive here again'
+      ? lock.spendCommitment ? `Spent · ${commitmentStatus} · never receive here again` : 'Spent · never receive here again'
       : state === 'committed'
-        ? `Signed transaction · ${lock.spendCommitment.state === 'broadcast' ? 'broadcast' : 'waiting for broadcast'} · do not reuse`
+        ? `Signed transaction · ${commitmentStatus} · do not reuse`
         : `${Number(lock.balance?.confirmed || 0).toLocaleString()} sats confirmed${Number(lock.balance?.unconfirmed || 0) ? ` · ${Number(lock.balance.unconfirmed).toLocaleString()} sats unconfirmed` : ''}`;
     card.append(top, address, balance);
     list.append(card);

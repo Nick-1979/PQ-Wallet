@@ -45,8 +45,9 @@
   }
 
   chrome.runtime.onMessage.addListener((message) => {
-    if (message?.type !== 'pq-wallet:dapp-disconnect-from-wallet' || message.origin !== window.location.origin) return;
-    window.postMessage({ target: 'poqum:page', type: 'disconnect-from-wallet' }, window.location.origin);
+    if (message?.type !== 'pq-wallet:dapp-disconnect-from-wallet' || message.origin !== window.location.origin
+      || typeof message.connectionId !== 'string') return;
+    window.postMessage({ target: 'poqum:page', type: 'disconnect-from-wallet', connectionId: message.connectionId }, window.location.origin);
   });
 
   window.addEventListener('message', (event) => {

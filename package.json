@@ -10,6 +10,7 @@
     "build:wasm": "./build-wasm.sh",
     "build:release": "node scripts/package-release.mjs",
     "release": "semantic-release",
+    "test:dapp": "node --test tests/dapp_payment_planner.test.mjs tests/dapp_payment_id.test.mjs tests/dapp_payment_commitment.test.mjs tests/dapp_provider.test.mjs",
     "test:client": "node --test tests/wasm_client.test.mjs tests/worker_create_lock.test.mjs",
     "test:spend-parity": "python3 tests/parity_spend.py"
   },
