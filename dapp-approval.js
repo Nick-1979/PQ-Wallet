@@ -19,6 +19,9 @@ async function loadRequest() {
   if (!/^[0-9a-f-]{36}$/i.test(requestId || '')) throw new Error('This connection request is invalid or expired.');
   const isMessage = requestType === 'message';
   const details = await send({ type: isMessage ? 'pqsb:dapp-sign-message-details' : 'pqsb:dapp-connect-details', requestId });
+  const isTestnet = details.networkId !== 'mainnet';
+  byId('network-name').textContent = isTestnet ? 'Testnet 4' : 'Mainnet';
+  byId('network-indicator').classList.toggle('testnet', isTestnet);
   const origin = new URL(details.origin);
   const siteName = origin.hostname.replace(/^www\./i, '');
   byId('site-name').textContent = siteName;
@@ -29,6 +32,7 @@ async function loadRequest() {
     : `${siteName} wants to connect to your wallet.`;
   document.title = `${isMessage ? 'Sign message for' : 'Connect'} ${siteName} · Poqum`;
   const state = await send({ type: 'pqsb:wallet-state' });
+  byId('network-indicator').hidden = !state.unlocked;
   byId('locked-view').hidden = Boolean(state.unlocked);
   byId('content').hidden = !state.unlocked;
   byId('actions').hidden = !state.unlocked;

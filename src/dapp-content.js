@@ -63,7 +63,7 @@
       sendDappRequest({
         type: 'pqsb:dapp-sign-message',
         requestId: message.id,
-        message: message.params?.message,
+        message: typeof message.params === 'string' ? message.params : message.params?.message,
       })
         .then((result) => {
           window.postMessage({ target: 'poqum:page', type: 'response', id: message.id, result }, window.location.origin);

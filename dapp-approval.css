@@ -58,9 +58,40 @@ html.action-popup .approval {
   flex: none;
   min-height: 64px;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   padding: 10px 20px;
   border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+
+.network-indicator {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 999px;
+  color: #cbc9dc;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.network-indicator i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #35d4a0;
+}
+
+.network-indicator.testnet {
+  border-color: rgba(248, 183, 53, .42);
+  color: #f7bd4b;
+}
+
+.network-indicator.testnet i {
+  background: #f7bd4b;
 }
 
 .site-identity {

@@ -89,6 +89,8 @@ let refreshGeneration = 0;
 let btcUsdPrice = 0;
 let bitcoinPriceRequest = null;
 let connectedDappTabId = null;
+let connectedDappHostname = null;
+let connectedDappBadgeGeneration = 0;
 let dappPaymentRequestId = new URLSearchParams(location.search).get('surface') === 'dapp-payment'
   ? new URLSearchParams(location.search).get('request') : null;
 let dappPaymentDetails = null;
@@ -138,6 +140,7 @@ async function sendMessageWithTimeout(message, timeoutMs, timeoutMessage) {
 }
 
 async function refreshConnectedDappBadge() {
+  const generation = ++connectedDappBadgeGeneration;
   const control = byId('dapp-connection-control');
   const badge = byId('dapp-connection-badge');
   if (!control || !badge) return;
@@ -153,6 +156,7 @@ async function refreshConnectedDappBadge() {
             return { detected: Boolean(provider), connected: Boolean(provider?.isConnected), origin: location.origin };
           },
         });
+        if (generation !== connectedDappBadgeGeneration) return;
         if (pageState?.result?.detected) {
           if (pageState.result.connected) {
             renderDappConnectionBadge(pageState.result.origin, activeTab.id);
@@ -165,17 +169,21 @@ async function refreshConnectedDappBadge() {
     }
 
     const result = await sendMessage({ type: 'pqsb:get-dapp-connections' });
+    if (generation !== connectedDappBadgeGeneration) return;
     const connections = result?.ok && Array.isArray(result.connections) ? result.connections : [];
     const connection = connections.find((item) => item.tabId === activeTab?.id) || connections[0];
     if (!connection) {
       control.hidden = true;
       connectedDappTabId = null;
+      connectedDappHostname = null;
       return;
     }
     renderDappConnectionBadge(connection.origin, connection.tabId);
   } catch {
+    if (generation !== connectedDappBadgeGeneration) return;
     control.hidden = true;
     connectedDappTabId = null;
+    connectedDappHostname = null;
   }
 }
 
@@ -186,16 +194,20 @@ function renderDappConnectionBadge(origin, tabId) {
   try {
     const hostname = new URL(origin).hostname.replace(/^www\./i, '');
     if (!hostname) throw new Error('Invalid dApp origin.');
+    const nextTabId = Number.isInteger(tabId) ? tabId : null;
+    if (connectedDappTabId !== nextTabId || connectedDappHostname !== hostname) byId('dapp-connection-menu').hidden = true;
     byId('dapp-connection-mark').textContent = hostname.charAt(0).toUpperCase();
     byId('dapp-connection-name').textContent = hostname;
     byId('dapp-connection-menu-site').textContent = hostname;
-    connectedDappTabId = Number.isInteger(tabId) ? tabId : null;
+    connectedDappTabId = nextTabId;
+    connectedDappHostname = hostname;
     badge.setAttribute('aria-label', `Connected to ${hostname}`);
     badge.title = `Connected to ${hostname}`;
     control.hidden = false;
   } catch {
     control.hidden = true;
     connectedDappTabId = null;
+    connectedDappHostname = null;
   }
 }
 
@@ -300,7 +312,7 @@ function renderRecipientEntry() {
   } else if (address) {
     validation.textContent = valid
       ? `Valid ${activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4'} SegWit address.`
-      : `Enter a ${activeNetworkId === 'mainnet' ? 'bc1…, 1…, or 3…' : 'tb1…'} address for ${networkNames[activeNetworkId]}.`;
+      : `Enter a ${activeNetworkId === 'mainnet' ? 'bc1… SegWit' : 'tb1… SegWit'} address for ${networkNames[activeNetworkId]}.`;
     validation.className = `address-validation ${valid ? 'valid' : 'invalid'}`;
     validation.hidden = false;
   } else {
@@ -1588,6 +1600,34 @@ function getFundedSpendLocks(preferredLockId = null) {
   return funded.slice(0, 16);
 }
 
+function findSignedSpendRecovery() {
+  const committedLock = currentLocks.find((lock) => lock.spendCommitment?.state === 'signed'
+    && !lock.spendCommitment.requestId && lock.spendCommitment.signedTransactionHex);
+  if (!committedLock) return null;
+  const commitment = committedLock.spendCommitment;
+  const ids = Array.isArray(commitment.lockIds) && commitment.lockIds.length
+    ? commitment.lockIds
+    : currentLocks.filter((lock) => lock.spendCommitment?.txid === commitment.txid).map((lock) => lock.id);
+  const locks = ids.map((id) => currentLocks.find((lock) => lock.id === id));
+  if (!locks.length || locks.some((lock) => !lock || lock.spendCommitment?.txid !== commitment.txid)) return null;
+  if (!['mainnet', 'testnet4'].includes(commitment.networkId || committedLock.networkId)) return null;
+  const recoveryMetadataAvailable = typeof commitment.destination === 'string'
+    && Number.isSafeInteger(Number(commitment.amountSats)) && Number.isSafeInteger(Number(commitment.feeSats));
+  return {
+    lock: committedLock,
+    inputs: locks.map((lock) => ({ lock })),
+    signedTx: commitment.signedTransactionHex,
+    txid: commitment.txid,
+    recipientSats: recoveryMetadataAvailable ? Number(commitment.amountSats) : 0,
+    feeSats: recoveryMetadataAvailable ? Number(commitment.feeSats) : 0,
+    destination: recoveryMetadataAvailable ? commitment.destination : '',
+    networkId: commitment.networkId || committedLock.networkId,
+    recoveryMetadataAvailable,
+    submissionFailed: true,
+    networkAccepted: false,
+  };
+}
+
 function chooseSpendPlan(amountSats = null, preferredLockId = null) {
   const funded = getFundedSpendLocks(preferredLockId);
   if (!funded.length) return { locks: [], total: 0, fee: 0, canCover: false };
@@ -1716,6 +1756,22 @@ async function loadSendFeeEstimate(spend = currentSpend) {
 
 function openSend(preferredLockId = null) {
   stopQrCamera();
+  const savedSpend = findSignedSpendRecovery();
+  if (savedSpend) {
+    activeNetworkId = savedSpend.networkId;
+    currentSpend = savedSpend;
+    byId('send-view').dataset.network = activeNetworkId;
+    byId('send-network').textContent = activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4';
+    byId('send-error-text').textContent = savedSpend.recoveryMetadataAvailable
+      ? 'A signed transaction is saved and waiting to be submitted. Retry sends this exact transaction without signing again.'
+      : 'A signed transaction is saved. Retry submits this exact transaction without signing it again.';
+    byId('send-error').hidden = false;
+    byId('send-error').className = 'flow-status warning';
+    setStage('submitting');
+    setSendStatus('Retry the saved transaction to submit it to the network.');
+    showView('send');
+    return;
+  }
   recipientMode = 'entry';
   recipientEditing = false;
   pendingQrAmountSats = null;
@@ -2412,6 +2468,10 @@ byId('sign-spend').addEventListener('click', async () => {
         txid: spend.txid,
         signedTransactionHex: spend.signedTx,
         requestId: dappPaymentRequestId || undefined,
+        networkId: spend.lock.networkId,
+        destination: spend.destination,
+        amountSats: spend.recipientSats,
+        feeSats: spend.feeSats,
       });
       if (!commitment?.ok) throw new Error(commitment?.error || 'Could not save the signed transaction commitment.');
       await submitSignedSpend(spend);
@@ -2452,7 +2512,7 @@ async function submitSignedSpend(spend) {
       txid: submittedTxid,
     });
     if (!marked?.ok) throw new Error(marked?.error || 'Submitted, but the local vault status could not be updated.');
-    const sentHistoryItem = {
+    const sentHistoryItem = spend.recoveryMetadataAvailable === false ? null : {
       txid: submittedTxid,
       networkId: spend.lock.networkId,
       direction: 'sent',
@@ -2464,22 +2524,24 @@ async function submitSignedSpend(spend) {
       blockTime: 0,
       firstSeen: Date.now(),
     };
-    const selfTransfer = allLocks.some((lock) => lock.networkId === spend.lock.networkId && lock.address === spend.destination);
+    const selfTransfer = sentHistoryItem && allLocks.some((lock) => lock.networkId === spend.lock.networkId && lock.address === spend.destination);
     const receivedHistoryItem = selfTransfer ? {
       ...sentHistoryItem,
       direction: 'received',
       amountSats: spend.recipientSats,
       netSats: Number(spend.recipientSats),
     } : null;
-    activity = [sentHistoryItem, ...(receivedHistoryItem ? [receivedHistoryItem] : []), ...activity.filter((tx) => tx.txid !== submittedTxid)].slice(0, 10);
-    renderHistory();
-    const historyStored = await chrome.storage.local.get(HISTORY_KEY);
-    const savedHistory = historyStored[HISTORY_KEY] && typeof historyStored[HISTORY_KEY] === 'object' ? historyStored[HISTORY_KEY] : {};
-    savedHistory[spend.lock.networkId] = activity;
-    await chrome.storage.local.set({ [HISTORY_KEY]: savedHistory });
-    networkSnapshots[spend.lock.networkId] = { ...networkSnapshots[spend.lock.networkId], history: activity };
-    storageWriteQueue = storageWriteQueue.catch(() => {}).then(() => chrome.storage.local.set({ [SNAPSHOT_KEY]: networkSnapshots }));
-    await storageWriteQueue;
+    if (sentHistoryItem) {
+      activity = [sentHistoryItem, ...(receivedHistoryItem ? [receivedHistoryItem] : []), ...activity.filter((tx) => tx.txid !== submittedTxid)].slice(0, 10);
+      renderHistory();
+      const historyStored = await chrome.storage.local.get(HISTORY_KEY);
+      const savedHistory = historyStored[HISTORY_KEY] && typeof historyStored[HISTORY_KEY] === 'object' ? historyStored[HISTORY_KEY] : {};
+      savedHistory[spend.lock.networkId] = activity;
+      await chrome.storage.local.set({ [HISTORY_KEY]: savedHistory });
+      networkSnapshots[spend.lock.networkId] = { ...networkSnapshots[spend.lock.networkId], history: activity };
+      storageWriteQueue = storageWriteQueue.catch(() => {}).then(() => chrome.storage.local.set({ [SNAPSHOT_KEY]: networkSnapshots }));
+      await storageWriteQueue;
+    }
     let dappCompleted = true;
     if (dappPaymentRequestId) {
       const completion = await sendMessage({

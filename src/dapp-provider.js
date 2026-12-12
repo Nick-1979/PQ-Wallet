@@ -8,12 +8,17 @@
   const listeners = new Map();
   let connectedAccounts = [];
   let connectedNetwork = null;
+  let connectionStateReady = false;
+  let markConnectionStateReady;
+  const connectionState = new Promise((resolve) => { markConnectionStateReady = resolve; });
 
   function clearConnection() {
     const hadPendingRequests = pending.size > 0;
     const wasConnected = connectedAccounts.length > 0 || connectedNetwork !== null;
     connectedAccounts = [];
     connectedNetwork = null;
+    connectionStateReady = true;
+    markConnectionStateReady();
     for (const [id, requestState] of pending) {
       pending.delete(id);
       requestState.reject(new Error('The connection request was cancelled.'));
@@ -42,9 +47,12 @@
       method = method.method;
     }
     if (method === 'getAccounts') {
-      return Promise.resolve(connectedAccounts);
+      return Promise.resolve([...connectedAccounts]);
     }
-    if (method === 'requestAccounts' && connectedAccounts.length) return Promise.resolve(connectedAccounts);
+    if (method === 'requestAccounts' && !connectionStateReady) {
+      return connectionState.then(() => request('requestAccounts', params));
+    }
+    if (method === 'requestAccounts' && connectedAccounts.length) return Promise.resolve([...connectedAccounts]);
     if (method === 'getNetwork') {
       if (connectedNetwork) return Promise.resolve(connectedNetwork === 'mainnet' ? 'livenet' : 'testnet');
       return Promise.reject(new Error('Connect to Poqum before requesting the network.'));
@@ -119,7 +127,9 @@
     if (message?.target === 'poqum:page' && message.type === 'connection-state') {
       connectedAccounts = Array.isArray(message.result?.accounts) ? message.result.accounts : [];
       connectedNetwork = message.result?.networkId || null;
-      emit('accountsChanged', connectedAccounts);
+      connectionStateReady = true;
+      markConnectionStateReady();
+      emit('accountsChanged', [...connectedAccounts]);
       if (connectedNetwork) emit('networkChanged', connectedNetwork === 'mainnet' ? 'livenet' : 'testnet');
       return;
     }
@@ -148,9 +158,9 @@
     }
     connectedAccounts = Array.isArray(message.result.accounts) ? message.result.accounts : [];
     connectedNetwork = message.result.networkId || null;
-    emit('accountsChanged', connectedAccounts);
+    emit('accountsChanged', [...connectedAccounts]);
     emit('networkChanged', connectedNetwork === 'mainnet' ? 'livenet' : 'testnet');
-    requestState.resolve(connectedAccounts);
+    requestState.resolve([...connectedAccounts]);
   });
 
   const provider = Object.freeze({
@@ -162,7 +172,7 @@
     signMessage: (message, type = 'ecdsa') => request('signMessage', { message, type }),
     sendBitcoin: (address, amountSats) => request('sendBitcoin', { address, amountSats }),
     disconnect,
-    getAccounts: () => Promise.resolve(connectedAccounts),
+    getAccounts: () => Promise.resolve([...connectedAccounts]),
     getNetwork: () => request('getNetwork'),
     on(event, listener) {
       if (typeof listener !== 'function') return;

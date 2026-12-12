@@ -18,12 +18,29 @@ let firstPaymentToRecipient = true;
 let signingStartedAt = 0;
 let signingTimer = null;
 let cancelRequested = false;
+let walletActivityOperations = 0;
+let walletActivityHeartbeat = null;
 
 function send(message) {
   return chrome.runtime.sendMessage(message).then((response) => {
     if (!response?.ok) throw new Error(response?.error || 'The wallet request failed.');
     return response;
   });
+}
+
+function beginWalletActivity() {
+  walletActivityOperations += 1;
+  if (walletActivityHeartbeat) return;
+  const touch = () => { void send({ type: 'pqsb:touch-wallet-session' }).catch(() => {}); };
+  touch();
+  walletActivityHeartbeat = setInterval(touch, 15_000);
+}
+
+function endWalletActivity() {
+  walletActivityOperations = Math.max(0, walletActivityOperations - 1);
+  if (walletActivityOperations || !walletActivityHeartbeat) return;
+  clearInterval(walletActivityHeartbeat);
+  walletActivityHeartbeat = null;
 }
 
 async function fetchJson(url, ms = 10_000) {
@@ -174,6 +191,7 @@ async function loadFiatPrice() {
 }
 
 async function prepareReview() {
+  beginWalletActivity();
   stopProgressTimer();
   cancelRequested = false;
   updateApproveEnabled(false);
@@ -257,11 +275,14 @@ async function prepareReview() {
     byId('change-address').textContent = compactAddress(created.address);
     byId('change-address').title = created.address;
     byId('change-address-row').hidden = false;
+    byId('approve-button').textContent = 'Approve & sign';
     updateApproveEnabled(true);
   } catch (error) {
     spend = null;
     byId('network-fee').textContent = 'Unavailable';
     showReviewError(error instanceof Error ? error.message : 'Could not prepare this payment.', true);
+  } finally {
+    endWalletActivity();
   }
 }
 
@@ -300,6 +321,7 @@ function showSearching(activeSpend) {
 
 async function signAndReturn() {
   if (!spend) return;
+  beginWalletActivity();
   const activeSpend = spend;
   updateApproveEnabled(false);
   showSearching(activeSpend);
@@ -341,22 +363,39 @@ async function signAndReturn() {
     byId('progress-panel').hidden = true;
     showReviewError(error instanceof Error ? error.message : 'Could not sign this payment.', true);
     if (activeSpend.signatureReady) byId('retry-button').textContent = 'Save and return signed transaction';
+  } finally {
+    endWalletActivity();
   }
 }
 
 async function recordSignedPayment(activeSpend) {
-  await send({
-    type: 'pqsb:mark-spend-signed',
-    lockIds: activeSpend.locks.map((lock) => lock.id),
-    txid: activeSpend.txid,
-    signedTransactionHex: activeSpend.txHex,
-    requestId,
-  });
-  activeSpend.deliveryReady = true;
+  if (activeSpend.recordingCommitment || activeSpend.commitmentSaved) return;
+  activeSpend.recordingCommitment = true;
+  try {
+    await send({
+      type: 'pqsb:mark-spend-signed',
+      lockIds: activeSpend.locks.map((lock) => lock.id),
+      txid: activeSpend.txid,
+      signedTransactionHex: activeSpend.txHex,
+      requestId,
+      networkId: details.networkId,
+      destination: details.address,
+      amountSats: details.amountSats,
+      feeSats: activeSpend.feeSats,
+    });
+    activeSpend.commitmentSaved = true;
+    activeSpend.deliveryReady = true;
+    byId('reject-button').hidden = true;
+    byId('cancel-search-button').hidden = true;
+  } finally {
+    activeSpend.recordingCommitment = false;
+  }
   await returnSignedPayment(activeSpend);
 }
 
 async function returnSignedPayment(activeSpend) {
+  if (activeSpend.returningTransaction) return;
+  activeSpend.returningTransaction = true;
   stopProgressTimer();
   byId('progress-title').textContent = 'Returning signed transaction';
   byId('progress-message').textContent = `Sharing the signed transaction with ${siteHost}.`;
@@ -366,15 +405,17 @@ async function returnSignedPayment(activeSpend) {
   byId('approve-button').hidden = true;
   byId('close-button').hidden = true;
   try {
-    await send({
+    const result = await send({
       type: 'pqsb:dapp-payment-complete', requestId,
       txid: activeSpend.txid,
       signedTransactionHex: activeSpend.txHex,
     });
     byId('progress-panel').hidden = true;
     byId('success-panel').hidden = false;
-    byId('success-title').textContent = 'Payment signed';
-    byId('success-message').textContent = `The signed transaction was returned to ${siteHost}. The site can now submit it to the network.`;
+    byId('success-title').textContent = result.delivered ? 'Payment signed' : 'Signed payment saved';
+    byId('success-message').textContent = result.delivered
+      ? `The signed transaction was returned to ${siteHost}. The site can now submit it to the network.`
+      : `The signed transaction is saved. Return to ${siteHost} and retry the same payment request to receive it.`;
     byId('success-txid').textContent = activeSpend.txid;
     byId('reject-button').hidden = true;
     byId('approve-button').hidden = true;
@@ -386,10 +427,14 @@ async function returnSignedPayment(activeSpend) {
     showReviewError(error instanceof Error ? error.message : 'Could not return the signed transaction. Try again.', true);
     byId('retry-button').textContent = 'Return signed transaction';
     activeSpend.deliveryReady = true;
+    byId('reject-button').hidden = true;
+  } finally {
+    activeSpend.returningTransaction = false;
   }
 }
 
 async function rejectPayment() {
+  if (spend?.commitmentSaved || spend?.deliveryReady) return;
   byId('reject-button').disabled = true;
   try { await send({ type: 'pqsb:dapp-payment-reject', requestId }); }
   catch (error) {
@@ -477,9 +522,11 @@ async function initialize() {
       txHex: details.signedTransactionHex,
       locks: details.commitmentLockIds.map((id) => ({ id })),
       deliveryReady: true,
+      commitmentSaved: true,
     };
     showReviewError('This signed payment is ready to return to the requesting site.', true);
     byId('retry-button').textContent = 'Return signed transaction';
+    byId('reject-button').hidden = true;
     return;
   }
   await prepareReview();

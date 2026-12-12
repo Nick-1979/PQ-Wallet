@@ -42,7 +42,7 @@ function decodeWitnessProgram(words) {
 }
 
 export function isValidSegwitAddress(address, networkId = 'testnet4') {
-  if (typeof address !== 'string' || address.length < 14 || address.length > 90) return false;
+  if (typeof address !== 'string' || address.length < 14 || address.length > 90 || !/^[\x00-\x7f]+$/.test(address)) return false;
   if (address !== address.toLowerCase() && address !== address.toUpperCase()) return false;
   const normalized = address.toLowerCase();
   const separator = normalized.lastIndexOf('1');
