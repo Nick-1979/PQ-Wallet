@@ -415,14 +415,19 @@ async function returnSignedPayment(activeSpend) {
   }
 }
 
-async function rejectPayment() {
+async function rejectPayment(button = byId('reject-button')) {
   if (spend?.commitmentSaved || spend?.deliveryReady) return;
-  byId('reject-button').disabled = true;
+  button.disabled = true;
   try { await send({ type: 'pqsb:dapp-payment-reject', requestId }); }
   catch (error) {
     cancelRequested = false;
-    showReviewError(error.message || 'Could not reject this payment. Try again.', false);
-    byId('reject-button').disabled = false;
+    if (byId('payment-app').classList.contains('wallet-locked')) {
+      byId('unlock-error').textContent = error instanceof Error ? error.message : 'Could not reject this payment. Try again.';
+      byId('unlock-error').hidden = false;
+    } else {
+      showReviewError(error instanceof Error ? error.message : 'Could not reject this payment. Try again.', false);
+    }
+    button.disabled = false;
     return;
   }
   window.close();
@@ -446,19 +451,33 @@ async function cancelSigning() {
 async function unlockAndPrepare() {
   const button = byId('unlock-button');
   button.disabled = true;
+  byId('unlock-error').hidden = true;
+  let walletUnlocked = false;
   try {
     const passphrase = byId('unlock-password').value;
-    if (!passphrase) throw new Error('Enter your wallet password.');
+    if (!passphrase) throw new Error('Enter your password.');
     await send({ type: 'pqsb:unlock-wallet', passphrase });
+    walletUnlocked = true;
     byId('unlock-panel').hidden = true;
+    byId('heading-block').hidden = false;
     byId('amount-block').hidden = false;
     byId('details-card').hidden = false;
     byId('warning').hidden = !firstPaymentToRecipient;
+    byId('payment-actions').hidden = false;
+    byId('payment-app').classList.remove('wallet-locked');
+    byId('payment-content').classList.remove('wallet-locked');
     // Re-fetch the request after unlocking so a saved signed transaction can
     // be returned unchanged if this approval page was reopened for delivery.
     await initialize();
   } catch (error) {
-    byId('unlock-message').textContent = error instanceof Error ? error.message : 'Could not unlock the wallet.';
+    const message = error instanceof Error ? error.message : 'Could not unlock the wallet.';
+    if (walletUnlocked) {
+      showReviewError(message, false);
+    } else {
+      byId('unlock-error').textContent = message;
+      byId('unlock-error').hidden = false;
+      byId('unlock-password').focus();
+    }
   } finally { button.disabled = false; }
 }
 
@@ -491,6 +510,10 @@ async function initialize() {
   const state = await send({ type: 'pqsb:wallet-state' });
   if (!state.initialized) throw new Error('Finish setting up Poqum before approving this payment.');
   if (!state.unlocked) {
+    byId('payment-app').classList.add('wallet-locked');
+    byId('payment-content').classList.add('wallet-locked');
+    byId('payment-actions').hidden = true;
+    byId('heading-block').hidden = true;
     byId('unlock-panel').hidden = false;
     byId('amount-block').hidden = true;
     byId('details-card').hidden = true;
@@ -499,6 +522,12 @@ async function initialize() {
     byId('unlock-password').focus();
     return;
   }
+  byId('payment-app').classList.remove('wallet-locked');
+  byId('payment-content').classList.remove('wallet-locked');
+  byId('payment-actions').hidden = false;
+  byId('heading-block').hidden = false;
+  byId('unlock-panel').hidden = true;
+  byId('approve-button').hidden = false;
   if (details.signedTransactionHex && details.signedTxid && Array.isArray(details.commitmentLockIds)) {
     spend = {
       txid: details.signedTxid,
@@ -531,7 +560,16 @@ byId('retry-button').addEventListener('click', () => {
 });
 byId('retry-fee').addEventListener('click', () => { void prepareReview(); });
 byId('unlock-button').addEventListener('click', () => { void unlockAndPrepare(); });
+byId('reject-locked-button').addEventListener('click', (event) => { void rejectPayment(event.currentTarget); });
 byId('unlock-password').addEventListener('keydown', (event) => { if (event.key === 'Enter') void unlockAndPrepare(); });
+byId('unlock-password').addEventListener('input', () => { byId('unlock-error').hidden = true; });
+byId('unlock-password-visibility').addEventListener('click', () => {
+  const input = byId('unlock-password');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  byId('unlock-password-visibility').setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  input.focus();
+});
 byId('close-button').addEventListener('click', () => window.close());
 
 initialize().catch((error) => {
