@@ -77,6 +77,7 @@
       sendDappRequest({
         type: 'pqsb:dapp-payment',
         requestId: message.id,
+        idempotencyKey: message.params?.idempotencyKey,
         address: message.params?.address,
         amountSats: message.params?.amountSats,
         networkId: message.params?.networkId,

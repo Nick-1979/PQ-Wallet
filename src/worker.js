@@ -52,9 +52,11 @@ const pendingDappPayments = new Map();
 const pendingDappSettlements = new Map();
 const invalidatedDappRequestIds = new Set();
 const dappDocumentGenerations = new Map();
+const dappWorkerEpoch = crypto.randomUUID();
 let dappConnectionWriteQueue = Promise.resolve();
 let pendingDappWriteQueue = Promise.resolve();
 let pendingDappRestorePromise = null;
+let walletErasing = false;
 
 const pendingDappMaps = {
   connect: pendingDappConnections,
@@ -108,6 +110,7 @@ async function persistPendingDappRequest(kind, requestId, pending) {
     createdAt: pending.createdAt || Date.now(),
     windowId: pending.windowId ?? null,
     documentGeneration: Number(pending.documentGeneration || 0),
+    workerEpoch: pending.workerEpoch || dappWorkerEpoch,
     documentId: typeof pending.documentId === 'string' ? pending.documentId : null,
     connectionId: typeof pending.connectionId === 'string' ? pending.connectionId : null,
     ...(kind === 'message' ? { networkId: pending.networkId, message: pending.message } : {}),
@@ -119,7 +122,12 @@ async function persistPendingDappRequest(kind, requestId, pending) {
 
 async function persistNewPendingDappRequest(requestMap, kind, requestId, pending) {
   try {
+    if (walletErasing) throw new Error('The wallet is being erased. Try again after setup is complete.');
     await persistPendingDappRequest(kind, requestId, pending);
+    if (walletErasing) {
+      await clearPendingDappRequest(requestId);
+      throw new Error('The wallet is being erased. Try again after setup is complete.');
+    }
   } catch (error) {
     if (requestMap.get(requestId) === pending) requestMap.delete(requestId);
     throw error;
@@ -127,6 +135,7 @@ async function persistNewPendingDappRequest(requestMap, kind, requestId, pending
 }
 
 async function setPendingDappWindow(requestId, windowId) {
+  if (walletErasing) return;
   await updatePendingDappStorage((requests) => requests[requestId]
     ? { ...requests, [requestId]: { ...requests[requestId], windowId } }
     : requests);
@@ -153,10 +162,13 @@ function persistDappPaymentResultAndClear(requestId, pending, result) {
     const entries = Object.entries(previous).filter(([, item]) => now - Number(item?.createdAt || 0) < 30 * 60_000).slice(-49);
     const results = Object.fromEntries(entries);
     if (typeof pending.clientRequestId === 'string') {
-      results[`${pending.tabId}:${pending.clientRequestId}`] = {
+      results[`${pending.origin}:${pending.clientRequestId}`] = {
         tabId: pending.tabId,
         origin: pending.origin,
         clientRequestId: pending.clientRequestId,
+        address: pending.address,
+        amountSats: pending.amountSats,
+        networkId: pending.networkId,
         createdAt: now,
         result,
       };
@@ -170,16 +182,20 @@ function persistDappPaymentResultAndClear(requestId, pending, result) {
   return task;
 }
 
-async function findDappPaymentResult(sender, clientRequestId) {
-  if (!Number.isInteger(sender.tab?.id) || typeof clientRequestId !== 'string') return null;
+async function findDappPaymentResult(sender, clientRequestId, payment) {
+  if (typeof clientRequestId !== 'string') return null;
   const origin = new URL(sender.url).origin;
   const stored = await chrome.storage.session.get(DAPP_PAYMENT_RESULTS_KEY);
   const results = stored[DAPP_PAYMENT_RESULTS_KEY] && typeof stored[DAPP_PAYMENT_RESULTS_KEY] === 'object'
     ? stored[DAPP_PAYMENT_RESULTS_KEY]
     : {};
-  const key = `${sender.tab.id}:${clientRequestId}`;
+  const key = `${origin}:${clientRequestId}`;
   const item = results[key];
   if (!item || item.origin !== origin || Number(item.createdAt || 0) < Date.now() - 30 * 60_000) return null;
+  if (item.address !== payment.address || Number(item.amountSats) !== payment.amountSats
+    || (payment.networkId && item.networkId !== payment.networkId)) {
+    throw new Error('This idempotencyKey was already used for a different payment. Choose a new key.');
+  }
   return item.result || null;
 }
 
@@ -217,11 +233,26 @@ async function restorePendingDappRequests() {
       const requests = stored[DAPP_PENDING_KEY] && typeof stored[DAPP_PENDING_KEY] === 'object' ? stored[DAPP_PENDING_KEY] : {};
       for (const [requestId, saved] of Object.entries(requests)) {
         const requestMap = pendingDappMaps[saved?.kind];
-        if (!requestMap || invalidatedDappRequestIds.has(requestId) || requestMap.has(requestId)
+        if (!requestMap || saved.invalidated || invalidatedDappRequestIds.has(requestId) || requestMap.has(requestId)
           || !Number.isInteger(saved.tabId) || typeof saved.origin !== 'string') continue;
-        requestMap.set(requestId, { ...saved, documentGeneration: Number(saved.documentGeneration || 0), resolve: null, timer: null, lockIds: new Set() });
+        requestMap.set(requestId, {
+          ...saved,
+          documentGeneration: Number(saved.documentGeneration || 0),
+          workerEpoch: saved.workerEpoch || dappWorkerEpoch,
+          resolve: null,
+          timer: null,
+          lockIds: new Set(),
+        });
       }
-      void updatePendingDappBadge(Object.keys(requests).length);
+      void updatePendingDappBadge(Object.values(requests).filter((request) => !request?.invalidated).length);
+      const invalidatedIds = Object.entries(requests).filter(([, request]) => request?.invalidated).map(([id]) => id);
+      if (invalidatedIds.length) {
+        void updatePendingDappStorage((current) => {
+          const next = { ...current };
+          invalidatedIds.forEach((id) => delete next[id]);
+          return next;
+        }).catch(() => {});
+      }
     }).catch(() => {});
   }
   await pendingDappRestorePromise;
@@ -287,9 +318,11 @@ async function getPendingDappRequest(message, sender) {
   await pendingDappWriteQueue.catch(() => {});
   const stored = await chrome.storage.session.get(DAPP_PENDING_KEY);
   const requests = stored[DAPP_PENDING_KEY] && typeof stored[DAPP_PENDING_KEY] === 'object' ? stored[DAPP_PENDING_KEY] : {};
+  const activeRequests = Object.values(requests).filter((request) => !request?.invalidated
+    && !invalidatedDappRequestIds.has(request?.id));
   const pending = typeof message.requestId === 'string'
-    ? requests[message.requestId]
-    : Object.values(requests).sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0))[0];
+    ? activeRequests.find((request) => request.id === message.requestId)
+    : activeRequests.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0))[0];
   return { pending: pending ? { requestId: pending.id, kind: pending.kind } : null };
 }
 
@@ -319,12 +352,15 @@ async function finishDappPayment(requestId, result) {
     const pending = pendingDappPayments.get(requestId);
     if (!pending) return false;
     if (result?.ok) {
+      const cachedResult = { ...result, delivered: false };
       // Cache replay and request removal share one session-storage write. A retry can
       // never observe an undeliverable result while the request still looks pending.
-      await persistDappPaymentResultAndClear(requestId, pending, result);
+      await persistDappPaymentResultAndClear(requestId, pending, cachedResult);
       if (pendingDappPayments.get(requestId) !== pending) return false;
+      const finalResult = { ...result, delivered: typeof pending.resolve === 'function' };
+      result.delivered = finalResult.delivered;
       pendingDappPayments.delete(requestId);
-      pending.resolve?.(result);
+      pending.resolve?.(finalResult);
       return true;
     }
     return settlePendingDappRequestNow(pendingDappPayments, 'payment', requestId, result);
@@ -348,22 +384,28 @@ async function hasSignedPaymentCommitment(requestId) {
 }
 
 async function invalidateDappConnectionRequests(tabId, connectionId) {
+  await restorePendingDappRequests();
   for (const [kind, requestMap] of Object.entries(pendingDappMaps)) {
-    for (const [requestId, pending] of requestMap) {
+    for (const [requestId, initialPending] of requestMap) {
+      const pending = requestMap.get(requestId);
+      if (!pending || pending !== initialPending) continue;
       if (pending.tabId !== tabId || (connectionId && pending.connectionId !== connectionId)) continue;
-      const committedPayment = kind === 'payment' && await hasSignedPaymentCommitment(requestId);
-      if (committedPayment) {
-        pending.resolve?.({ ok: false, error: 'The site disconnected after signing. The exact signed transaction remains saved in Poqum.' });
-        pending.resolve = null;
-        continue;
-      }
-      const windowId = pending.windowId;
       try {
-        const settled = await settlePendingDappRequest(requestMap, kind, requestId, {
-          ok: false,
-          error: 'This site disconnected from Poqum while the request was pending.',
+        await runPendingDappAction(kind, requestId, async () => {
+          const current = requestMap.get(requestId);
+          if (!current || current !== pending) return;
+          if (kind === 'payment' && await hasSignedPaymentCommitment(requestId)) {
+            current.requesterUnavailable = true;
+            current.resolve?.({ ok: false, error: 'The site disconnected after signing. The exact signed transaction remains saved in Poqum.' });
+            current.resolve = null;
+            return;
+          }
+          const settled = await settlePendingDappRequestNow(requestMap, kind, requestId, {
+            ok: false,
+            error: 'This site disconnected from Poqum while the request was pending.',
+          });
+          if (settled && Number.isInteger(current.windowId)) chrome.windows?.remove?.(current.windowId).catch(() => {});
         });
-        if (settled && Number.isInteger(windowId)) chrome.windows?.remove?.(windowId).catch(() => {});
       } catch {
         // The connection check still prevents the approval from being accepted.
       }
@@ -377,17 +419,37 @@ async function requestDappPayment(message, sender) {
   }
   const documentGeneration = dappDocumentGenerations.get(sender.tab.id) || 0;
   await restorePendingDappRequests();
-  const deliveredResult = await findDappPaymentResult(sender, message.requestId);
-  if (deliveredResult) return deliveredResult;
-  const existingRequest = [...pendingDappPayments.values()].find((pending) => pending.tabId === sender.tab.id
-    && pending.clientRequestId === message.requestId && pending.origin === new URL(sender.url).origin);
-  if (existingRequest) return waitForPendingDappRequest(existingRequest);
+  const clientRequestId = typeof message.idempotencyKey === 'string' ? message.idempotencyKey : message.requestId;
+  if (typeof clientRequestId !== 'string' || !/^[\w.-]{1,128}$/.test(clientRequestId)) throw new Error('The payment request ID is invalid.');
   const address = typeof message.address === 'string' ? message.address.trim() : '';
   const amountText = typeof message.amountSats === 'string' ? message.amountSats : String(message.amountSats ?? '');
   if (!address || address.length > 128 || !/^\d{1,15}$/.test(amountText)) throw new Error('Enter one recipient address and a whole-sat amount.');
   const amountSats = BigInt(amountText);
   if (amountSats < 1n || amountSats > 2_100_000_000_000_000n) throw new Error('Payment amount is outside the supported Bitcoin range.');
   const origin = new URL(sender.url).origin;
+  const existingEntry = [...pendingDappPayments.entries()].find(([, pending]) => pending.tabId === sender.tab.id
+    && pending.clientRequestId === clientRequestId && pending.origin === origin);
+  const existingRequestId = existingEntry?.[0];
+  const existingRequest = existingEntry?.[1];
+  if (existingRequest) {
+    if (existingRequest.address.toLowerCase() !== address.toLowerCase()
+      || existingRequest.amountSats !== Number(amountSats)
+      || (message.networkId && existingRequest.networkId !== message.networkId)) {
+      throw new Error('This idempotencyKey is already being reviewed for a different payment.');
+    }
+    let response;
+    await runPendingDappAction('payment', existingRequestId, () => {
+      const current = pendingDappPayments.get(existingRequestId);
+      if (current !== existingRequest) throw new Error('This payment request has expired.');
+      if (typeof current.resolve === 'function') throw new Error('This payment request is already being reviewed.');
+      response = waitForPendingDappRequest(current);
+    });
+    return response;
+  }
+  const deliveredResult = await findDappPaymentResult(sender, clientRequestId, {
+    address, amountSats: Number(amountSats), networkId: typeof message.networkId === 'string' ? message.networkId : null,
+  });
+  if (deliveredResult) return deliveredResult;
   await dappConnectionWriteQueue.catch(() => {});
   const stored = await chrome.storage.session.get(DAPP_CONNECTIONS_KEY);
   const connections = stored[DAPP_CONNECTIONS_KEY] && typeof stored[DAPP_CONNECTIONS_KEY] === 'object'
@@ -413,8 +475,9 @@ async function requestDappPayment(message, sender) {
     networkId,
     address,
     amountSats: Number(amountSats),
-    clientRequestId: message.requestId,
+    clientRequestId,
     documentGeneration,
+    workerEpoch: dappWorkerEpoch,
     documentId: typeof sender.documentId === 'string' ? sender.documentId : null,
     connectionId: connection.connectionId || null,
     resolve: resolveRequest,
@@ -501,15 +564,11 @@ async function completeDappPayment(message, sender) {
     && lock.spendCommitment.signedTransactionHex === signedTransactionHex);
   if (!commitment) throw new Error('This signed payment is not recorded in the wallet. Sign it again before returning it to the site.');
   const pending = pendingDappPayments.get(message.requestId);
-  const connectionStore = await chrome.storage.session.get(DAPP_CONNECTIONS_KEY);
-  const connection = connectionStore[DAPP_CONNECTIONS_KEY]?.[pending?.tabId];
-  if (!pending || connection?.origin !== pending.origin) {
-    throw new Error('This dApp disconnected before receiving the signed payment. The signed transaction remains saved in Poqum.');
-  }
-  const delivered = typeof pending?.resolve === 'function';
-  if (!await finishDappPayment(message.requestId, { ok: true, txid, signedTransactionHex })) throw new Error('This payment request has expired.');
+  if (!pending) throw new Error('This payment request has expired.');
+  const completion = { ok: true, txid, signedTransactionHex };
+  if (!await finishDappPayment(message.requestId, completion)) throw new Error('This payment request has expired.');
   closePendingApprovalWindowFromWalletSurface(pending, sender);
-  return { completed: true, delivered };
+  return { completed: true, delivered: Boolean(completion.delivered) };
 }
 
 async function rejectDappPayment(message, sender) {
@@ -563,6 +622,7 @@ async function requestDappMessage(message, sender) {
     message: message.message,
     clientRequestId: message.requestId,
     documentGeneration,
+    workerEpoch: dappWorkerEpoch,
     documentId: typeof sender.documentId === 'string' ? sender.documentId : null,
     connectionId: connection.connectionId || null,
     resolve: resolveRequest,
@@ -691,30 +751,38 @@ async function retryPendingDappCleanup(requestId, attempt = 0) {
     await clearPendingDappRequest(requestId);
     invalidatedDappRequestIds.delete(requestId);
   } catch {
-    if (attempt < 5) setTimeout(() => { void retryPendingDappCleanup(requestId, attempt + 1); }, Math.min(250 * (2 ** attempt), 4_000));
+    setTimeout(() => { void retryPendingDappCleanup(requestId, attempt + 1); }, Math.min(250 * (2 ** attempt), 30_000));
   }
 }
 
-async function abandonDappRequestsForTab(tabId, invalidatedGeneration) {
+async function abandonDappRequestsForTab(tabId, invalidatedGeneration, invalidatedDocumentId = null, documentGone = false) {
   await restorePendingDappRequests();
   for (const [kind, requestMap] of Object.entries(pendingDappMaps)) {
     for (const [requestId, pending] of requestMap) {
-      if (pending.tabId !== tabId || pending.documentGeneration >= invalidatedGeneration) continue;
+      if (pending.tabId !== tabId) continue;
+      const documentChanged = documentGone || (typeof invalidatedDocumentId === 'string'
+        ? typeof pending.documentId === 'string'
+          ? pending.documentId !== invalidatedDocumentId
+          : pending.workerEpoch === dappWorkerEpoch && pending.documentGeneration < invalidatedGeneration
+        : pending.workerEpoch === dappWorkerEpoch && pending.documentGeneration < invalidatedGeneration);
+      if (!documentChanged) continue;
       const windowId = pending.windowId;
-      if (kind === 'payment' && await hasSignedPaymentCommitment(requestId)) {
-        pending.requesterUnavailable = true;
-        pending.resolve?.({ ok: false, error: 'The page changed after signing. The exact signed transaction remains saved in Poqum.' });
-        pending.resolve = null;
-        continue;
-      }
       try {
-        const settled = await settlePendingDappRequest(requestMap, kind, requestId, {
-          ok: false,
-          error: 'The requesting page was closed or navigated away.',
+        await runPendingDappAction(kind, requestId, async () => {
+          const current = requestMap.get(requestId);
+          if (!current || current !== pending) return;
+          if (kind === 'payment' && await hasSignedPaymentCommitment(requestId)) {
+            current.requesterUnavailable = true;
+            current.resolve?.({ ok: false, error: 'The page changed after signing. The exact signed transaction remains saved in Poqum.' });
+            current.resolve = null;
+            return;
+          }
+          const settled = await settlePendingDappRequestNow(requestMap, kind, requestId, {
+            ok: false,
+            error: 'The requesting page was closed or navigated away.',
+          });
+          if (settled && Number.isInteger(windowId)) chrome.windows?.remove?.(windowId).catch(() => {});
         });
-        if (settled && Number.isInteger(windowId)) {
-          chrome.windows?.remove?.(windowId).catch(() => {});
-        }
       } catch {
         // Navigation invalidates the approval even if session storage is temporarily unavailable.
         if (requestMap.get(requestId) === pending) {
@@ -722,6 +790,9 @@ async function abandonDappRequestsForTab(tabId, invalidatedGeneration) {
           invalidatedDappRequestIds.add(requestId);
           pending.resolve?.({ ok: false, error: 'The requesting page was closed or navigated away.' });
           if (Number.isInteger(windowId)) chrome.windows?.remove?.(windowId).catch(() => {});
+          void updatePendingDappStorage((requests) => requests[requestId]
+            ? { ...requests, [requestId]: { ...requests[requestId], invalidated: true } }
+            : requests).catch(() => {});
           void retryPendingDappCleanup(requestId);
         }
       }
@@ -733,14 +804,14 @@ chrome.tabs?.onRemoved?.addListener((tabId) => {
   const invalidatedGeneration = (dappDocumentGenerations.get(tabId) || 0) + 1;
   dappDocumentGenerations.set(tabId, invalidatedGeneration);
   removeDappConnection(tabId).catch(() => {});
-  abandonDappRequestsForTab(tabId, invalidatedGeneration).catch(() => {});
+  abandonDappRequestsForTab(tabId, invalidatedGeneration, null, true).catch(() => {});
 });
 
 chrome.tabs?.onUpdated?.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading') {
     const invalidatedGeneration = (dappDocumentGenerations.get(tabId) || 0) + 1;
     dappDocumentGenerations.set(tabId, invalidatedGeneration);
-    abandonDappRequestsForTab(tabId, invalidatedGeneration).catch(() => {});
+    abandonDappRequestsForTab(tabId, invalidatedGeneration, changeInfo.documentId).catch(() => {});
   }
   if (changeInfo.url) {
     chrome.storage.session.get(DAPP_CONNECTIONS_KEY).then((stored) => {
@@ -803,6 +874,8 @@ async function requestDappConnection(message, sender) {
     tabId: sender.tab.id,
     clientRequestId: message.requestId,
     documentGeneration,
+    workerEpoch: dappWorkerEpoch,
+    documentId: typeof sender.documentId === 'string' ? sender.documentId : null,
     resolve: resolveRequest,
     windowId: null,
     createdAt: Date.now(),
@@ -891,7 +964,7 @@ async function approveDappConnection(message, sender) {
   const pending = pendingDappConnections.get(message.requestId);
   if (!pending) throw new Error('This connection request has expired.');
   const currentGeneration = dappDocumentGenerations.get(pending.tabId);
-  if (typeof currentGeneration === 'number' && currentGeneration !== pending.documentGeneration) {
+  if (pending.workerEpoch === dappWorkerEpoch && typeof currentGeneration === 'number' && currentGeneration !== pending.documentGeneration) {
     throw new Error('The requesting page changed. Ask it to reconnect before approving.');
   }
   const lockId = message.lockId;
@@ -1200,9 +1273,12 @@ async function walletState() {
 }
 
 async function eraseWallet() {
+  if (walletErasing) throw new Error('Wallet erase is already in progress.');
+  walletErasing = true;
   const task = lockWriteQueue.then(async () => {
     cachedPassphrase = null;
     cachedKey = null;
+    await pendingDappWriteQueue.catch(() => {});
     await chrome.storage.local.remove([WALLET_KEY, LOCKS_KEY, HISTORY_KEY, SNAPSHOT_KEY, SIGNED_DAPP_REQUESTS_KEY]);
     await chrome.storage.session.remove([SESSION_KEY, DAPP_CONNECTIONS_KEY, DAPP_PENDING_KEY, DAPP_PAYMENT_RESULTS_KEY]);
     for (const requestMap of Object.values(pendingDappMaps)) {
@@ -1215,8 +1291,9 @@ async function eraseWallet() {
     await updatePendingDappBadge(0);
     return { erased: true };
   });
-  lockWriteQueue = task.catch(() => {});
-  return task;
+  const guardedTask = task.finally(() => { walletErasing = false; });
+  lockWriteQueue = guardedTask.catch(() => {});
+  return guardedTask;
 }
 
 async function getOnboardingPhrase() {
@@ -1622,7 +1699,7 @@ async function markSpendSigned(message, sender) {
         tabId: pendingRequest?.tabId ?? lock.spendCommitment?.tabId ?? null,
         origin: pendingRequest?.origin || lock.spendCommitment?.origin || null,
         networkId: ['mainnet', 'testnet4'].includes(message.networkId) ? message.networkId : lock.networkId,
-        destination: typeof message.destination === 'string' ? message.destination.slice(0, 128) : lock.spendCommitment?.destination || null,
+        destination: typeof message.destination === 'string' ? message.destination.slice(0, 128).toLowerCase() : lock.spendCommitment?.destination || null,
         amountSats: Number.isSafeInteger(Number(message.amountSats)) && Number(message.amountSats) > 0
           ? Number(message.amountSats) : lock.spendCommitment?.amountSats ?? null,
         feeSats: Number.isSafeInteger(Number(message.feeSats)) && Number(message.feeSats) >= 0

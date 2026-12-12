@@ -173,6 +173,7 @@ async function refreshConnectedDappBadge() {
     const connections = result?.ok && Array.isArray(result.connections) ? result.connections : [];
     const connection = connections.find((item) => item.tabId === activeTab?.id) || connections[0];
     if (!connection) {
+      closeDappConnectionMenu();
       control.hidden = true;
       connectedDappTabId = null;
       connectedDappHostname = null;
@@ -181,6 +182,7 @@ async function refreshConnectedDappBadge() {
     renderDappConnectionBadge(connection.origin, connection.tabId);
   } catch {
     if (generation !== connectedDappBadgeGeneration) return;
+    closeDappConnectionMenu();
     control.hidden = true;
     connectedDappTabId = null;
     connectedDappHostname = null;
@@ -195,7 +197,7 @@ function renderDappConnectionBadge(origin, tabId) {
     const hostname = new URL(origin).hostname.replace(/^www\./i, '');
     if (!hostname) throw new Error('Invalid dApp origin.');
     const nextTabId = Number.isInteger(tabId) ? tabId : null;
-    if (connectedDappTabId !== nextTabId || connectedDappHostname !== hostname) byId('dapp-connection-menu').hidden = true;
+    if (connectedDappTabId !== nextTabId || connectedDappHostname !== hostname) closeDappConnectionMenu();
     byId('dapp-connection-mark').textContent = hostname.charAt(0).toUpperCase();
     byId('dapp-connection-name').textContent = hostname;
     byId('dapp-connection-menu-site').textContent = hostname;
@@ -205,6 +207,7 @@ function renderDappConnectionBadge(origin, tabId) {
     badge.title = `Connected to ${hostname}`;
     control.hidden = false;
   } catch {
+    closeDappConnectionMenu();
     control.hidden = true;
     connectedDappTabId = null;
     connectedDappHostname = null;
@@ -236,7 +239,6 @@ document.addEventListener('keydown', (event) => {
 });
 function closeDappConnectionMenu() {
   const menu = byId('dapp-connection-menu');
-  if (menu.hidden) return;
   menu.hidden = true;
   byId('dapp-connection-badge').setAttribute('aria-expanded', 'false');
 }
@@ -1762,6 +1764,11 @@ function openSend(preferredLockId = null) {
     currentSpend = savedSpend;
     byId('send-view').dataset.network = activeNetworkId;
     byId('send-network').textContent = activeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet 4';
+    byId('progress-send-amount').textContent = savedSpend.recoveryMetadataAvailable
+      ? sats(savedSpend.recipientSats) : 'Unavailable';
+    byId('progress-send-recipient').textContent = savedSpend.recoveryMetadataAvailable
+      ? displayAddress(savedSpend.destination) : 'Unavailable';
+    byId('progress-send-recipient').title = savedSpend.recoveryMetadataAvailable ? savedSpend.destination : '';
     byId('send-error-text').textContent = savedSpend.recoveryMetadataAvailable
       ? 'A signed transaction is saved and waiting to be submitted. Retry sends this exact transaction without signing again.'
       : 'A signed transaction is saved. Retry submits this exact transaction without signing it again.';
@@ -2502,7 +2509,14 @@ async function submitSignedSpend(spend) {
     if (!spend.networkAccepted) {
       const response = await fetch(`${base}/tx`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: spend.signedTx });
       submittedTxid = (await response.text()).trim().toLowerCase();
-      if (!response.ok) throw new Error(`Mempool.space returned HTTP ${response.status}: ${submittedTxid.slice(0, 180)}`);
+      if (!response.ok) {
+        // A retry can reach the explorer after the first POST was accepted but
+        // its response was lost. Confirm this exact signed txid is already known.
+        const statusResponse = await fetch(`${base}/tx/${spend.txid}/status`, { cache: 'no-store' }).catch(() => null);
+        const status = statusResponse?.ok ? await statusResponse.json().catch(() => null) : null;
+        if (statusResponse?.ok && typeof status?.confirmed === 'boolean') submittedTxid = spend.txid;
+        else throw new Error(`Mempool.space returned HTTP ${response.status}: ${submittedTxid.slice(0, 180)}`);
+      }
       if (submittedTxid !== spend.txid) throw new Error('Explorer returned a different transaction ID than the signed transaction.');
       spend.networkAccepted = true;
     }
@@ -2518,13 +2532,14 @@ async function submitSignedSpend(spend) {
       direction: 'sent',
       amountSats: spend.recipientSats,
       netSats: -(Number(spend.recipientSats) + Number(spend.feeSats)),
-      destination: spend.destination,
+      destination: spend.destination?.toLowerCase(),
       feeSats: Number(spend.feeSats),
       confirmed: false,
       blockTime: 0,
       firstSeen: Date.now(),
     };
-    const selfTransfer = sentHistoryItem && allLocks.some((lock) => lock.networkId === spend.lock.networkId && lock.address === spend.destination);
+    const selfTransfer = sentHistoryItem && allLocks.some((lock) => lock.networkId === spend.lock.networkId
+      && lock.address?.toLowerCase() === spend.destination?.toLowerCase());
     const receivedHistoryItem = selfTransfer ? {
       ...sentHistoryItem,
       direction: 'received',

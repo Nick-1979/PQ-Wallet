@@ -502,7 +502,8 @@ async function initialize() {
   const historyStore = await chrome.storage.local.get('pq-wallet-transaction-history-v1');
   const history = historyStore['pq-wallet-transaction-history-v1'];
   const recent = Array.isArray(history?.[details.networkId]) ? history[details.networkId] : [];
-  firstPaymentToRecipient = !recent.some((tx) => tx?.direction === 'sent' && tx.destination === details.address);
+  firstPaymentToRecipient = !recent.some((tx) => tx?.direction === 'sent'
+    && typeof tx.destination === 'string' && tx.destination.toLowerCase() === details.address.toLowerCase());
   byId('warning').hidden = !firstPaymentToRecipient;
   await loadFiatPrice();
   const state = await send({ type: 'pqsb:wallet-state' });

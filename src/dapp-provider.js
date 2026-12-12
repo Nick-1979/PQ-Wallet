@@ -9,16 +9,25 @@
   let connectedAccounts = [];
   let connectedNetwork = null;
   let connectionStateReady = false;
-  let markConnectionStateReady;
-  const connectionState = new Promise((resolve) => { markConnectionStateReady = resolve; });
+  let connectionHandshakeTimer = null;
+  const initialAccountRequests = [];
+
+  function finishConnectionHandshake(error = null) {
+    if (connectionStateReady) return;
+    connectionStateReady = true;
+    clearTimeout(connectionHandshakeTimer);
+    for (const waiter of initialAccountRequests.splice(0)) {
+      if (error) waiter.reject(error);
+      else request('requestAccounts', waiter.params).then(waiter.resolve, waiter.reject);
+    }
+  }
 
   function clearConnection() {
     const hadPendingRequests = pending.size > 0;
     const wasConnected = connectedAccounts.length > 0 || connectedNetwork !== null;
     connectedAccounts = [];
     connectedNetwork = null;
-    connectionStateReady = true;
-    markConnectionStateReady();
+    finishConnectionHandshake(new Error('The connection request was cancelled.'));
     for (const [id, requestState] of pending) {
       pending.delete(id);
       requestState.reject(new Error('The connection request was cancelled.'));
@@ -41,6 +50,10 @@
     }
   }
 
+  function paymentRetryStorageKey(params) {
+    return `poqum.payment-retry:${String(params.address || '').toLowerCase()}:${params.amountSats}`;
+  }
+
   function request(method, params = {}) {
     if (method && typeof method === 'object') {
       params = method.params || {};
@@ -50,7 +63,7 @@
       return Promise.resolve([...connectedAccounts]);
     }
     if (method === 'requestAccounts' && !connectionStateReady) {
-      return connectionState.then(() => request('requestAccounts', params));
+      return new Promise((resolve, reject) => initialAccountRequests.push({ resolve, reject, params }));
     }
     if (method === 'requestAccounts' && connectedAccounts.length) return Promise.resolve([...connectedAccounts]);
     if (method === 'getNetwork') {
@@ -69,7 +82,6 @@
       if (type && type !== 'ecdsa') return Promise.reject(new Error('Poqum currently supports the ecdsa message-signature format.'));
     }
     if (method === 'sendBitcoin' || method === 'sendTransfer') {
-      if (!connectedAccounts.length) return Promise.reject(new Error('Connect to Poqum before requesting a payment.'));
       let recipient;
       let amountSats;
       if (method === 'sendBitcoin') {
@@ -99,7 +111,28 @@
       if (typeof amountSats !== 'string' || !/^\d{1,15}$/.test(amountSats) || BigInt(amountSats) < 1n) {
         return Promise.reject(new Error('Payment amount must be a positive whole number of sats.'));
       }
-      params = { address: recipient.trim(), amountSats, networkId: connectedNetwork };
+      let idempotencyKey = params?.idempotencyKey;
+      if (idempotencyKey !== undefined && (typeof idempotencyKey !== 'string' || !/^[\w.-]{1,128}$/.test(idempotencyKey))) {
+        return Promise.reject(new Error('Payment idempotencyKey must be 1–128 letters, numbers, dots, underscores, or hyphens.'));
+      }
+      if (!idempotencyKey) {
+        const retryParams = { address: recipient.trim(), amountSats, networkId: connectedNetwork };
+        const storageKey = paymentRetryStorageKey(retryParams);
+        try {
+          idempotencyKey = sessionStorage.getItem(storageKey);
+          if (!idempotencyKey) {
+            idempotencyKey = typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
+                const random = Math.random() * 16 | 0;
+                return (character === 'x' ? random : (random & 0x3 | 0x8)).toString(16);
+              });
+            sessionStorage.setItem(storageKey, idempotencyKey);
+          }
+        } catch { /* The wallet still supports the request when session storage is unavailable. */ }
+      }
+      params = { address: recipient.trim(), amountSats, networkId: connectedNetwork, ...(idempotencyKey ? { idempotencyKey } : {}) };
+      if (!connectedAccounts.length && !idempotencyKey) return Promise.reject(new Error('Connect to Poqum before requesting a payment.'));
     }
     if (!['requestAccounts', 'signMessage', 'sendBitcoin', 'sendTransfer'].includes(method)) return Promise.reject(new Error(`Poqum does not support ${String(method)} yet.`));
 
@@ -127,8 +160,7 @@
     if (message?.target === 'poqum:page' && message.type === 'connection-state') {
       connectedAccounts = Array.isArray(message.result?.accounts) ? message.result.accounts : [];
       connectedNetwork = message.result?.networkId || null;
-      connectionStateReady = true;
-      markConnectionStateReady();
+      finishConnectionHandshake();
       emit('accountsChanged', [...connectedAccounts]);
       if (connectedNetwork) emit('networkChanged', connectedNetwork === 'mainnet' ? 'livenet' : 'testnet');
       return;
@@ -141,6 +173,9 @@
     const requestState = pending.get(message.id);
     if (!requestState) return;
     pending.delete(message.id);
+    if ((requestState.method === 'sendBitcoin' || requestState.method === 'sendTransfer') && requestState.params.idempotencyKey) {
+      try { sessionStorage.removeItem(paymentRetryStorageKey(requestState.params)); } catch { /* Best effort; the retry key contains no secret. */ }
+    }
     if (!message.result?.ok) {
       requestState.reject(new Error(message.result?.error || 'The wallet request failed.'));
       return;
@@ -163,6 +198,11 @@
     requestState.resolve([...connectedAccounts]);
   });
 
+  // MAIN-world injection can happen after the content-script handshake. Do not
+  // leave requestAccounts pending forever in that case; it can open the regular
+  // connection approval path once this bounded wait expires.
+  connectionHandshakeTimer = setTimeout(() => finishConnectionHandshake(), 1_500);
+
   const provider = Object.freeze({
     isPoqum: true,
     name: 'Poqum Wallet',
@@ -170,7 +210,10 @@
     request,
     requestAccounts: () => request('requestAccounts'),
     signMessage: (message, type = 'ecdsa') => request('signMessage', { message, type }),
-    sendBitcoin: (address, amountSats) => request('sendBitcoin', { address, amountSats }),
+    sendBitcoin: (address, amountSats, options = {}) => request('sendBitcoin', {
+      address, amountSats,
+      ...(typeof options?.idempotencyKey === 'string' ? { idempotencyKey: options.idempotencyKey } : {}),
+    }),
     disconnect,
     getAccounts: () => Promise.resolve([...connectedAccounts]),
     getNetwork: () => request('getNetwork'),
