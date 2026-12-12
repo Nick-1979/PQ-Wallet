@@ -14,6 +14,7 @@
 html,
 body {
   width: 380px;
+  height: 100%;
   min-width: 320px;
   min-height: 100%;
   margin: 0;
@@ -31,93 +32,245 @@ button {
 
 .approval {
   display: flex;
-  min-height: 100vh;
+  width: 100%;
+  height: 100vh;
+  min-height: 0;
   flex-direction: column;
+  overflow: hidden;
   background: #0b0a14;
+}
+
+/* Chrome action popups need a definite document height after popup.js redirects
+   them from popup.html to this approval screen. */
+html.action-popup,
+html.action-popup body {
+  width: 380px;
+  height: 600px;
+  min-height: 600px;
+}
+
+html.action-popup .approval {
+  height: 100%;
 }
 
 .site-header {
   display: flex;
+  flex: none;
   min-height: 64px;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-start;
   padding: 10px 20px;
   border-bottom: 1px solid rgba(255, 255, 255, .08);
 }
 
 .site-identity {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 12px;
-}
-
-.site-mark {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  flex: none;
-  place-items: center;
-  border-radius: 50%;
-  background: linear-gradient(145deg, #f8a51b, #ed513b);
-  color: #fff;
-  font-size: 18px;
-  font-weight: 750;
-}
-
-.site-copy {
   display: grid;
   min-width: 0;
   gap: 1px;
 }
 
-.site-copy strong,
-.site-copy code {
+.site-identity strong,
+.site-identity code {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.site-copy strong {
+.site-identity strong {
+  color: #f4f3ff;
   font-size: 15px;
   line-height: 1.3;
 }
 
-.site-copy code {
+.site-identity code {
   color: #8f8ca8;
   font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.network {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  border: 1px solid rgba(255, 255, 255, .12);
-  border-radius: 999px;
-  color: #cbc9dd;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.network i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #31c99b;
-}
-
-.network.testnet i {
-  background: #f5b83d;
 }
 
 .content {
   width: 100%;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   padding: 8px 20px 20px;
+}
+
+.locked-view {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 18px 20px;
+  background: radial-gradient(100% 44% at 50% 0%, #312e8130, transparent 78%), #0b0a14;
+}
+
+.locked-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.security-panel {
+  width: 100%;
+  min-height: 0;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+  padding: 12px 0;
+}
+
+.security-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.security-mark {
+  width: 86px;
+  height: 86px;
+  margin-bottom: 14px;
+  overflow: hidden;
+  border-radius: 26px;
+  background: #09080f;
+  box-shadow: 0 0 28px #8d6bff20;
+}
+
+.security-logo-animation {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  transform: scale(1.17);
+}
+
+.security-hero h1 {
+  margin: 0;
+  color: #f4f3ff;
+  font-size: 26px;
+  font-weight: 730;
+  letter-spacing: -.045em;
+  line-height: 1.2;
+}
+
+.security-hero p {
+  max-width: 290px;
+  margin: 7px 0 0;
+  color: #a09eb9;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.security-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.security-field label {
+  color: #8d8fa8;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.security-input {
+  min-width: 0;
+  height: 56px;
+  padding: 0 8px 0 14px;
+  display: flex;
+  align-items: center;
+  border: 1px solid #29283f;
+  border-radius: 14px;
+  background: #14141f;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.security-input:focus-within {
+  border-color: #7c78ff;
+  box-shadow: 0 0 0 3px #7c78ff24;
+}
+
+.security-input input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  color: #f4f3ff;
+  background: transparent;
+  font: 14px Inter, sans-serif;
+}
+
+.security-input input::placeholder { color: #77758e; }
+
+.password-visibility {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  color: #a09eb9;
+  background: transparent;
+}
+
+.password-visibility svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.security-error {
+  margin: -8px 0 0;
+  color: #fb7185;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.security-primary {
+  min-height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 0;
+  border-radius: 14px;
+  color: #fff;
+  background: linear-gradient(110deg, #6964f6, #8d55f5);
+  box-shadow: 0 6px 18px #6b5cf533;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.security-primary svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.security-primary:disabled { opacity: .55; cursor: wait; }
+
+.locked-reject {
+  width: 100%;
+  min-height: 56px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 650;
 }
 
 .eyebrow {
@@ -318,37 +471,9 @@ h1 {
   color: #fb91a8;
 }
 
-.unlock-panel {
-  display: grid;
-  gap: 10px;
-  margin-top: 16px;
-  padding: 16px;
-  border: 1px solid rgba(255, 255, 255, .1);
-  border-radius: 16px;
-  background: #13121f;
-}
-
-.unlock-panel h2,
-.unlock-panel p { margin: 0; }
-.unlock-panel h2 { font-size: 16px; }
-.unlock-panel p { color: #aaa7c0; font-size: 13px; }
-.unlock-panel label { color: #cbc9dd; font-size: 13px; font-weight: 600; }
-.unlock-panel input {
-  width: 100%;
-  min-height: 46px;
-  padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, .14);
-  border-radius: 12px;
-  outline: none;
-  color: #f4f3ff;
-  background: #0b0a14;
-  font: inherit;
-}
-.unlock-panel input:focus { border-color: #8b7bff; }
-.unlock-panel button { min-height: 46px; border-radius: 12px; font-weight: 700; }
-
 .actions {
   display: flex;
+  flex: none;
   gap: 10px;
   padding: 16px 20px 19px;
   border-top: 1px solid rgba(255, 255, 255, .08);
@@ -394,8 +519,6 @@ button:focus-visible {
   .site-header { padding-inline: 14px; }
   .content { padding-inline: 14px; }
   .actions { padding-inline: 14px; }
-  .site-mark { width: 38px; height: 38px; }
-  .network { gap: 6px; padding-inline: 9px; font-size: 11px; }
 }
 
 html.sidepanel,

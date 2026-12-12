@@ -3048,9 +3048,10 @@ async function initialize() {
     if (pending?.requestId) {
       const sidepanelLayout = document.documentElement.classList.contains('sidepanel')
         || new URLSearchParams(location.search).get('surface') === 'sidepanel';
+      const actionPopupLayout = !sidepanelLayout && !new URLSearchParams(location.search).has('fullscreen');
       const target = pending.kind === 'payment'
-        ? chrome.runtime.getURL(`dapp-payment.html?request=${encodeURIComponent(pending.requestId)}${sidepanelLayout ? '&layout=sidepanel' : ''}`)
-        : chrome.runtime.getURL(`dapp-approval.html?request=${encodeURIComponent(pending.requestId)}${pending.kind === 'message' ? '&type=message' : ''}${sidepanelLayout ? '&layout=sidepanel' : ''}`);
+        ? chrome.runtime.getURL(`dapp-payment.html?request=${encodeURIComponent(pending.requestId)}${sidepanelLayout ? '&layout=sidepanel' : ''}&surface=extension`)
+        : chrome.runtime.getURL(`dapp-approval.html?request=${encodeURIComponent(pending.requestId)}${pending.kind === 'message' ? '&type=message' : ''}${sidepanelLayout ? '&layout=sidepanel' : actionPopupLayout ? '&layout=popup' : ''}&surface=extension`);
       if (location.href !== target) {
         location.replace(target);
         return;

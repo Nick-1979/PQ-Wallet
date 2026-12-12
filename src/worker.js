@@ -419,16 +419,20 @@ async function completeDappPayment(message, sender) {
     && lock.spendCommitment.txid === txid
     && lock.spendCommitment.signedTransactionHex === signedTransactionHex);
   if (!commitment) throw new Error('This signed payment is not recorded in the wallet. Sign it again before returning it to the site.');
+  const pending = pendingDappPayments.get(message.requestId);
   if (!await finishDappPayment(message.requestId, { ok: true, txid, signedTransactionHex })) throw new Error('This payment request has expired.');
+  closePendingApprovalWindowFromWalletSurface(pending, sender);
   return { completed: true };
 }
 
 async function rejectDappPayment(message, sender) {
   await restorePendingDappRequests();
   if (!dappPaymentPage(sender, message.requestId)) throw new Error('Only this Poqum payment review can reject the request.');
+  const pending = pendingDappPayments.get(message.requestId);
   if (!await finishDappPayment(message.requestId, { ok: false, error: 'You declined the payment request.' })) {
     throw new Error('This payment request has expired.');
   }
+  closePendingApprovalWindowFromWalletSurface(pending, sender);
   return { rejected: true };
 }
 
@@ -528,15 +532,18 @@ async function approveDappMessage(message, sender) {
   if (!await finishDappMessage(message.requestId, { ok: true, signature, address: signed.address, type: 'ecdsa' })) {
     throw new Error('This message request has expired.');
   }
+  closePendingApprovalWindowFromWalletSurface(pending, sender);
   return { signed: true };
 }
 
 async function rejectDappMessage(message, sender) {
   await restorePendingDappRequests();
   if (!dappApprovalPage(sender)) throw new Error('Only the Poqum approval page can reject a message request.');
+  const pending = pendingDappMessages.get(message.requestId);
   if (!await finishDappMessage(message.requestId, { ok: false, error: 'You declined the message signature.' })) {
     throw new Error('This message request has expired.');
   }
+  closePendingApprovalWindowFromWalletSurface(pending, sender);
   return { rejected: true };
 }
 
@@ -623,6 +630,16 @@ function dappApprovalPage(sender) {
     return senderUrl.origin === approvalUrl.origin && senderUrl.pathname === approvalUrl.pathname;
   } catch {
     return false;
+  }
+}
+
+function closePendingApprovalWindowFromWalletSurface(pending, sender) {
+  if (!Number.isInteger(pending?.windowId)) return;
+  try {
+    if (new URL(sender.url).searchParams.get('surface') !== 'extension') return;
+    chrome.windows?.remove?.(pending.windowId).catch(() => {});
+  } catch {
+    // The approval window may already be closed.
   }
 }
 
@@ -767,6 +784,7 @@ async function approveDappConnection(message, sender) {
     if (!await finishDappConnection(message.requestId, { ok: true, accounts: [lock.address], networkId: lock.networkId })) {
       throw new Error('This connection request has expired.');
     }
+    closePendingApprovalWindowFromWalletSurface(pending, sender);
   } catch (error) {
     await removeDappConnection(pending.tabId);
     throw error;
@@ -782,6 +800,7 @@ async function rejectDappConnection(message, sender) {
   if (!await finishDappConnection(message.requestId, { ok: false, error: 'You declined the connection request.' })) {
     throw new Error('This connection request has expired.');
   }
+  closePendingApprovalWindowFromWalletSurface(pending, sender);
   return { rejected: true };
 }
 
