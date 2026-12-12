@@ -14,15 +14,18 @@
     "test:spend-parity": "python3 tests/parity_spend.py"
   },
   "dependencies": {
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "@scure/base": "2.4.0",
     "@scure/bip32": "2.4.0",
     "@scure/bip39": "2.4.0"
   },
   "devDependencies": {
-    "esbuild": "0.28.2",
     "@semantic-release/commit-analyzer": "^13.0.1",
     "@semantic-release/exec": "^7.1.0",
     "@semantic-release/github": "^12.0.2",
     "@semantic-release/release-notes-generator": "^14.1.0",
+    "esbuild": "0.28.2",
     "semantic-release": "^26.0.2"
   }
 }

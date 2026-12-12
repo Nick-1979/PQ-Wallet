@@ -1064,9 +1064,11 @@ html.sidepanel .transaction-dialog { right: auto; left: 0; width: min(380px, 100
 .drawer-address-card,.drawer-card{flex:none;padding:12px 14px;border:1px solid #ffffff12;border-radius:16px;background:#13121f;box-sizing:border-box}
 .drawer-address-card{display:flex;flex-direction:column;gap:8px;border-left:3px solid #818cf8}
 .drawer-address-card.funded{border-left-color:#38bdf8}.drawer-address-card.spent{border-left-color:#4a4866}
+.drawer-address-card.committed{border-left-color:#f5b83d}
 .drawer-address-top{display:flex;align-items:center;justify-content:space-between}
 .drawer-address-state{padding:4px 8px;border-radius:999px;background:#818cf829;color:#a5b4fc;font:500 10px 'JetBrains Mono',monospace;letter-spacing:.08em}
 .drawer-address-card.funded .drawer-address-state{background:#38bdf829;color:#7dd3fc}.drawer-address-card.spent .drawer-address-state{background:#ffffff14;color:#8b89a6}
+.drawer-address-card.committed .drawer-address-state{background:#f5b83d1a;color:#f5d17c}
 .drawer-address-copy{width:32px;height:32px;min-height:32px;margin:0;padding:0;display:grid;place-items:center;border:0;border-radius:10px;color:#c9c7e3;background:#ffffff0f;box-shadow:none}
 .drawer-address-copy.is-copied{color:#52d6a0;background:#52d6a01a}
 .drawer-address-copy svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}

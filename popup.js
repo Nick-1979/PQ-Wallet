@@ -733,7 +733,7 @@ function historyDirection(tx) {
   return netSats < 0 ? 'sent' : netSats > 0 ? 'received' : null;
 }
 function availableReceiveLock(locks) {
-  return locks.find((lock) => !lock.spentBy && !lock.lock?.spent_by
+  return locks.find((lock) => !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment
     && Number(lock.balance?.confirmed || 0) + Number(lock.balance?.unconfirmed || 0) === 0);
 }
 
@@ -1579,7 +1579,7 @@ function spendableValueSats(lock) {
 function getFundedSpendLocks(preferredLockId = null) {
   const funded = currentLocks
     .filter((lock) => lock.networkId === activeNetworkId
-      && spendableValueSats(lock) > 0 && !lock.spentBy && !lock.lock?.spent_by)
+      && spendableValueSats(lock) > 0 && !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment)
     .sort((a, b) => spendableValueSats(b) - spendableValueSats(a));
   if (preferredLockId) {
     const index = funded.findIndex((lock) => lock.id === preferredLockId);
@@ -2406,6 +2406,14 @@ byId('sign-spend').addEventListener('click', async () => {
     if (spend.cancelled || currentSpend !== spend) return;
     if (spend.inputs.every((input) => input.signed)) {
       spend.signedTx = spend.txHex;
+      const commitment = await sendMessage({
+        type: 'pqsb:mark-spend-signed',
+        lockIds: spend.inputs.map((input) => input.lock.id),
+        txid: spend.txid,
+        signedTransactionHex: spend.signedTx,
+        requestId: dappPaymentRequestId || undefined,
+      });
+      if (!commitment?.ok) throw new Error(commitment?.error || 'Could not save the signed transaction commitment.');
       await submitSignedSpend(spend);
       return;
     }
@@ -2474,7 +2482,12 @@ async function submitSignedSpend(spend) {
     await storageWriteQueue;
     let dappCompleted = true;
     if (dappPaymentRequestId) {
-      const completion = await sendMessage({ type: 'pqsb:dapp-payment-complete', requestId: dappPaymentRequestId, txid: submittedTxid });
+      const completion = await sendMessage({
+        type: 'pqsb:dapp-payment-complete',
+        requestId: dappPaymentRequestId,
+        txid: submittedTxid,
+        signedTransactionHex: spend.signedTx,
+      });
       dappCompleted = Boolean(completion?.ok);
     }
     byId('sent-txid').textContent = submittedTxid;
@@ -2708,6 +2721,7 @@ function showDrawerStatus(id, message) {
 
 function drawerAddressState(lock) {
   if (lock.spentBy || lock.lock?.spent_by) return 'spent';
+  if (lock.spendCommitment) return 'committed';
   return Number(lock.balance?.confirmed || 0) + Number(lock.balance?.unconfirmed || 0) > 0 ? 'funded' : 'fresh';
 }
 
@@ -2735,7 +2749,7 @@ function renderDrawerAddresses() {
     badge.className = 'drawer-address-state';
     badge.textContent = state.toUpperCase();
     top.append(badge);
-    if (state !== 'spent') {
+    if (state !== 'spent' && state !== 'committed') {
       const copy = document.createElement('button');
       copy.className = 'drawer-address-copy';
       copy.type = 'button';
@@ -2775,7 +2789,9 @@ function renderDrawerAddresses() {
     balance.className = 'drawer-address-balance';
     balance.textContent = state === 'spent'
       ? 'Spent · never receive here again'
-      : `${Number(lock.balance?.confirmed || 0).toLocaleString()} sats confirmed${Number(lock.balance?.unconfirmed || 0) ? ` · ${Number(lock.balance.unconfirmed).toLocaleString()} sats unconfirmed` : ''}`;
+      : state === 'committed'
+        ? `Signed transaction · ${lock.spendCommitment.state === 'broadcast' ? 'broadcast' : 'waiting for broadcast'} · do not reuse`
+        : `${Number(lock.balance?.confirmed || 0).toLocaleString()} sats confirmed${Number(lock.balance?.unconfirmed || 0) ? ` · ${Number(lock.balance.unconfirmed).toLocaleString()} sats unconfirmed` : ''}`;
     card.append(top, address, balance);
     list.append(card);
   }

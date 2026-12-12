@@ -318,6 +318,35 @@ h1 {
   color: #fb91a8;
 }
 
+.unlock-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 16px;
+  background: #13121f;
+}
+
+.unlock-panel h2,
+.unlock-panel p { margin: 0; }
+.unlock-panel h2 { font-size: 16px; }
+.unlock-panel p { color: #aaa7c0; font-size: 13px; }
+.unlock-panel label { color: #cbc9dd; font-size: 13px; font-weight: 600; }
+.unlock-panel input {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 12px;
+  outline: none;
+  color: #f4f3ff;
+  background: #0b0a14;
+  font: inherit;
+}
+.unlock-panel input:focus { border-color: #8b7bff; }
+.unlock-panel button { min-height: 46px; border-radius: 12px; font-weight: 700; }
+
 .actions {
   display: flex;
   gap: 10px;

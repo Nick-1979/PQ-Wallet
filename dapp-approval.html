@@ -27,6 +27,15 @@
         <h1 id="page-title">Connect to this site?</h1>
         <p id="site-intro" class="intro">This site wants to connect to your wallet.</p>
 
+        <section id="unlock-panel" class="unlock-panel" hidden>
+          <h2>Unlock Poqum to review this request</h2>
+          <p>Your pending request will stay open while you unlock your wallet.</p>
+          <label for="unlock-password">Wallet password</label>
+          <input id="unlock-password" type="password" autocomplete="current-password">
+          <p id="unlock-error" class="error" role="alert" hidden></p>
+          <button id="unlock-button" class="primary" type="button">Unlock wallet</button>
+        </section>
+
         <section id="permissions" class="permissions" aria-labelledby="permissions-heading">
           <h2 id="permissions-heading">This site will be able to</h2>
           <ul>

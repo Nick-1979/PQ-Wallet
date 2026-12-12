@@ -100,7 +100,7 @@ function supportsMulti(lock) {
 }
 
 function chooseInputs(locks, amountSats) {
-  const spendable = locks.filter((lock) => !lock.spentBy && !lock.lock?.spent_by
+  const spendable = locks.filter((lock) => !lock.spentBy && !lock.lock?.spent_by && !lock.spendCommitment
     && Array.isArray(lock.confirmedUtxos) && lock.confirmedUtxos.length === 1)
     .sort((a, b) => b.confirmedUtxos[0].value - a.confirmedUtxos[0].value);
   const compatible = spendable.filter(supportsMulti);
@@ -333,13 +333,27 @@ async function signAndReturn() {
       if (activeSpend.tries >= 100_000_000 && !input.signed) throw new Error('The signing search reached its limit. You can try the payment again.');
     }
     if (cancelRequested) return;
-    await returnSignedPayment(activeSpend);
+    activeSpend.signatureReady = true;
+    await recordSignedPayment(activeSpend);
   } catch (error) {
     if (cancelRequested) return;
     stopProgressTimer();
     byId('progress-panel').hidden = true;
     showReviewError(error instanceof Error ? error.message : 'Could not sign this payment.', true);
+    if (activeSpend.signatureReady) byId('retry-button').textContent = 'Save and return signed transaction';
   }
+}
+
+async function recordSignedPayment(activeSpend) {
+  await send({
+    type: 'pqsb:mark-spend-signed',
+    lockIds: activeSpend.locks.map((lock) => lock.id),
+    txid: activeSpend.txid,
+    signedTransactionHex: activeSpend.txHex,
+    requestId,
+  });
+  activeSpend.deliveryReady = true;
+  await returnSignedPayment(activeSpend);
 }
 
 async function returnSignedPayment(activeSpend) {
@@ -413,7 +427,9 @@ async function unlockAndPrepare() {
     byId('amount-block').hidden = false;
     byId('details-card').hidden = false;
     byId('warning').hidden = !firstPaymentToRecipient;
-    await prepareReview();
+    // Re-fetch the request after unlocking so a saved signed transaction can
+    // be returned unchanged if this approval page was reopened for delivery.
+    await initialize();
   } catch (error) {
     byId('unlock-message').textContent = error instanceof Error ? error.message : 'Could not unlock the wallet.';
   } finally { button.disabled = false; }
@@ -455,6 +471,17 @@ async function initialize() {
     byId('unlock-password').focus();
     return;
   }
+  if (details.signedTransactionHex && details.signedTxid && Array.isArray(details.commitmentLockIds)) {
+    spend = {
+      txid: details.signedTxid,
+      txHex: details.signedTransactionHex,
+      locks: details.commitmentLockIds.map((id) => ({ id })),
+      deliveryReady: true,
+    };
+    showReviewError('This signed payment is ready to return to the requesting site.', true);
+    byId('retry-button').textContent = 'Return signed transaction';
+    return;
+  }
   await prepareReview();
 }
 
@@ -466,6 +493,10 @@ byId('reject-button').addEventListener('click', () => { void rejectPayment(); })
 byId('cancel-search-button').addEventListener('click', () => { void cancelSigning(); });
 byId('retry-button').addEventListener('click', () => {
   if (spend?.deliveryReady) void returnSignedPayment(spend);
+  else if (spend?.signatureReady) void recordSignedPayment(spend).catch((error) => {
+    showReviewError(error instanceof Error ? error.message : 'Could not save the signed payment.', true);
+    byId('retry-button').textContent = 'Save and return signed transaction';
+  });
   else void prepareReview();
 });
 byId('retry-fee').addEventListener('click', () => { void prepareReview(); });

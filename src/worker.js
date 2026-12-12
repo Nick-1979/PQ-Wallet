@@ -12,6 +12,7 @@ const WALLET_KEY = 'pq-wallet-encrypted-wallet-v1';
 const SESSION_KEY = 'pq-wallet-unlock-session-v1';
 const DAPP_CONNECTIONS_KEY = 'pq-wallet-active-dapp-connections-v1';
 const DAPP_PENDING_KEY = 'pq-wallet-pending-dapp-requests-v1';
+const DAPP_PAYMENT_RESULTS_KEY = 'pq-wallet-dapp-payment-results-v1';
 const AUTO_LOCK_KEY = 'pq-wallet-auto-lock-v1';
 const AUTO_LOCK_ALARM = 'pq-wallet-auto-lock';
 const HISTORY_KEY = 'pq-wallet-transaction-history-v1';
@@ -47,6 +48,8 @@ let cachedKey = null;
 const pendingDappConnections = new Map();
 const pendingDappMessages = new Map();
 const pendingDappPayments = new Map();
+const pendingDappSettlements = new Map();
+const dappDocumentGenerations = new Map();
 let dappConnectionWriteQueue = Promise.resolve();
 let pendingDappWriteQueue = Promise.resolve();
 let pendingDappRestorePromise = null;
@@ -109,6 +112,15 @@ async function persistPendingDappRequest(kind, requestId, pending) {
   await updatePendingDappStorage((requests) => ({ ...requests, [requestId]: saved }));
 }
 
+async function persistNewPendingDappRequest(requestMap, kind, requestId, pending) {
+  try {
+    await persistPendingDappRequest(kind, requestId, pending);
+  } catch (error) {
+    if (requestMap.get(requestId) === pending) requestMap.delete(requestId);
+    throw error;
+  }
+}
+
 async function setPendingDappWindow(requestId, windowId) {
   await updatePendingDappStorage((requests) => requests[requestId]
     ? { ...requests, [requestId]: { ...requests[requestId], windowId } }
@@ -120,6 +132,60 @@ function clearPendingDappRequest(requestId) {
     const next = { ...requests };
     delete next[requestId];
     return next;
+  });
+}
+
+async function rememberDappPaymentResult(pending, result) {
+  if (!pending || !result?.ok || typeof pending.clientRequestId !== 'string') return;
+  const stored = await chrome.storage.session.get(DAPP_PAYMENT_RESULTS_KEY);
+  const previous = stored[DAPP_PAYMENT_RESULTS_KEY] && typeof stored[DAPP_PAYMENT_RESULTS_KEY] === 'object'
+    ? stored[DAPP_PAYMENT_RESULTS_KEY]
+    : {};
+  const now = Date.now();
+  const entries = Object.entries(previous).filter(([, item]) => now - Number(item?.createdAt || 0) < 30 * 60_000).slice(-49);
+  const results = Object.fromEntries(entries);
+  results[`${pending.tabId}:${pending.clientRequestId}`] = {
+    tabId: pending.tabId,
+    origin: pending.origin,
+    clientRequestId: pending.clientRequestId,
+    createdAt: now,
+    result,
+  };
+  await chrome.storage.session.set({ [DAPP_PAYMENT_RESULTS_KEY]: results });
+}
+
+async function findDappPaymentResult(sender, clientRequestId) {
+  if (!Number.isInteger(sender.tab?.id) || typeof clientRequestId !== 'string') return null;
+  const origin = new URL(sender.url).origin;
+  const stored = await chrome.storage.session.get(DAPP_PAYMENT_RESULTS_KEY);
+  const results = stored[DAPP_PAYMENT_RESULTS_KEY] && typeof stored[DAPP_PAYMENT_RESULTS_KEY] === 'object'
+    ? stored[DAPP_PAYMENT_RESULTS_KEY]
+    : {};
+  const key = `${sender.tab.id}:${clientRequestId}`;
+  const item = results[key];
+  if (!item || item.origin !== origin || Number(item.createdAt || 0) < Date.now() - 30 * 60_000) return null;
+  return item.result || null;
+}
+
+function settlePendingDappRequest(requestMap, kind, requestId, result) {
+  const key = `${kind}:${requestId}`;
+  const previous = pendingDappSettlements.get(key) || Promise.resolve();
+  const task = previous.catch(() => {}).then(async () => {
+    const pending = requestMap.get(requestId);
+    if (!pending) return false;
+    if (kind === 'payment' && result?.ok && typeof pending.resolve !== 'function') {
+      throw new Error('The dApp is not ready to receive this signed payment. Return to the original dApp tab, let it reconnect, then try again.');
+    }
+    // Keep the live request and resolver until persistent cleanup succeeds.
+    await clearPendingDappRequest(requestId);
+    if (requestMap.get(requestId) !== pending) return false;
+    requestMap.delete(requestId);
+    pending.resolve?.(result);
+    return true;
+  });
+  pendingDappSettlements.set(key, task);
+  return task.finally(() => {
+    if (pendingDappSettlements.get(key) === task) pendingDappSettlements.delete(key);
   });
 }
 
@@ -217,28 +283,23 @@ async function disconnectDapp(sender) {
 }
 
 async function finishDappMessage(requestId, result) {
-  const pending = pendingDappMessages.get(requestId);
-  if (!pending) return false;
-  pendingDappMessages.delete(requestId);
-  await clearPendingDappRequest(requestId);
-  pending.resolve?.(result);
-  return true;
+  return settlePendingDappRequest(pendingDappMessages, 'message', requestId, result);
 }
 
 async function finishDappPayment(requestId, result) {
   const pending = pendingDappPayments.get(requestId);
-  if (!pending) return false;
-  pendingDappPayments.delete(requestId);
-  await clearPendingDappRequest(requestId);
-  pending.resolve?.(result);
-  return true;
+  if (result?.ok && pending) await rememberDappPaymentResult(pending, result);
+  return settlePendingDappRequest(pendingDappPayments, 'payment', requestId, result);
 }
 
 async function requestDappPayment(message, sender) {
   if (!Number.isInteger(sender.tab?.id) || sender.frameId !== 0 || !/^https?:$/.test(new URL(sender.url).protocol)) {
     throw new Error('Poqum only accepts payment requests from a top-level web page.');
   }
+  const documentGeneration = dappDocumentGenerations.get(sender.tab.id) || 0;
   await restorePendingDappRequests();
+  const deliveredResult = await findDappPaymentResult(sender, message.requestId);
+  if (deliveredResult) return deliveredResult;
   const existingRequest = [...pendingDappPayments.values()].find((pending) => pending.tabId === sender.tab.id
     && pending.clientRequestId === message.requestId && pending.origin === new URL(sender.url).origin);
   if (existingRequest) return waitForPendingDappRequest(existingRequest);
@@ -274,12 +335,18 @@ async function requestDappPayment(message, sender) {
     address,
     amountSats: Number(amountSats),
     clientRequestId: message.requestId,
+    documentGeneration,
     resolve: resolveRequest,
     windowId: null,
     createdAt: Date.now(),
   };
   pendingDappPayments.set(requestId, pending);
-  await persistPendingDappRequest('payment', requestId, pending);
+  await persistNewPendingDappRequest(pendingDappPayments, 'payment', requestId, pending);
+  if ((dappDocumentGenerations.get(sender.tab.id) || 0) !== documentGeneration
+    || pendingDappPayments.get(requestId) !== pending) {
+    await finishDappPayment(requestId, { ok: false, error: 'The requesting page was closed or navigated away.' });
+    return response;
+  }
   try {
     const window = await chrome.windows.create({
       url: chrome.runtime.getURL(`dapp-payment.html?request=${encodeURIComponent(requestId)}`),
@@ -288,6 +355,12 @@ async function requestDappPayment(message, sender) {
       height: 640,
       focused: true,
     });
+    if ((dappDocumentGenerations.get(sender.tab.id) || 0) !== documentGeneration
+      || pendingDappPayments.get(requestId) !== pending) {
+      chrome.windows?.remove?.(window.id).catch(() => {});
+      await finishDappPayment(requestId, { ok: false, error: 'The requesting page was closed or navigated away.' });
+      return response;
+    }
     pending.windowId = window.id;
     await setPendingDappWindow(requestId, window.id);
   } catch {
@@ -313,7 +386,19 @@ async function getDappPaymentDetails(message, sender) {
   if (!dappPaymentPage(sender, message.requestId)) throw new Error('Only this Poqum payment review can read the pending request.');
   const pending = pendingDappPayments.get(message.requestId);
   if (!pending) throw new Error('This payment request has expired.');
-  return { origin: pending.origin, networkId: pending.networkId, address: pending.address, amountSats: pending.amountSats };
+  const state = await walletState();
+  if (!state.unlocked) return { origin: pending.origin, networkId: pending.networkId, address: pending.address, amountSats: pending.amountSats };
+  const locks = await getLocks();
+  const commitment = Object.values(locks).find((lock) => lock.spendCommitment?.requestId === message.requestId
+    && lock.spendCommitment.signedTransactionHex);
+  return {
+    origin: pending.origin, networkId: pending.networkId, address: pending.address, amountSats: pending.amountSats,
+    ...(commitment ? {
+      signedTxid: commitment.spendCommitment.txid,
+      signedTransactionHex: commitment.spendCommitment.signedTransactionHex,
+      commitmentLockIds: Object.values(locks).filter((lock) => lock.spendCommitment?.txid === commitment.spendCommitment.txid).map((lock) => lock.id),
+    } : {}),
+  };
 }
 
 async function completeDappPayment(message, sender) {
@@ -329,6 +414,11 @@ async function completeDappPayment(message, sender) {
     ? message.signedTransactionHex.toLowerCase()
     : null;
   if (!signedTransactionHex) throw new Error('Poqum returned an invalid signed transaction.');
+  const locks = await getLocks();
+  const commitment = Object.values(locks).find((lock) => lock.spendCommitment?.requestId === message.requestId
+    && lock.spendCommitment.txid === txid
+    && lock.spendCommitment.signedTransactionHex === signedTransactionHex);
+  if (!commitment) throw new Error('This signed payment is not recorded in the wallet. Sign it again before returning it to the site.');
   if (!await finishDappPayment(message.requestId, { ok: true, txid, signedTransactionHex })) throw new Error('This payment request has expired.');
   return { completed: true };
 }
@@ -350,6 +440,7 @@ async function requestDappMessage(message, sender) {
     || new TextEncoder().encode(message.message).length > 4096) {
     throw new Error('The message must contain between 1 byte and 4 KB.');
   }
+  const documentGeneration = dappDocumentGenerations.get(sender.tab.id) || 0;
   await restorePendingDappRequests();
   const existingRequest = [...pendingDappMessages.values()].find((pending) => pending.tabId === sender.tab.id
     && pending.clientRequestId === message.requestId && pending.origin === new URL(sender.url).origin);
@@ -375,12 +466,18 @@ async function requestDappMessage(message, sender) {
     networkId: ['mainnet', 'testnet4'].includes(connection.networkId) ? connection.networkId : 'testnet4',
     message: message.message,
     clientRequestId: message.requestId,
+    documentGeneration,
     resolve: resolveRequest,
     windowId: null,
     createdAt: Date.now(),
   };
   pendingDappMessages.set(requestId, pending);
-  await persistPendingDappRequest('message', requestId, pending);
+  await persistNewPendingDappRequest(pendingDappMessages, 'message', requestId, pending);
+  if ((dappDocumentGenerations.get(sender.tab.id) || 0) !== documentGeneration
+    || pendingDappMessages.get(requestId) !== pending) {
+    await finishDappMessage(requestId, { ok: false, error: 'The requesting page was closed or navigated away.' });
+    return response;
+  }
   try {
     const window = await chrome.windows.create({
       url: chrome.runtime.getURL(`dapp-approval.html?request=${encodeURIComponent(requestId)}&type=message`),
@@ -389,6 +486,12 @@ async function requestDappMessage(message, sender) {
       height: 600,
       focused: true,
     });
+    if ((dappDocumentGenerations.get(sender.tab.id) || 0) !== documentGeneration
+      || pendingDappMessages.get(requestId) !== pending) {
+      chrome.windows?.remove?.(window.id).catch(() => {});
+      await finishDappMessage(requestId, { ok: false, error: 'The requesting page was closed or navigated away.' });
+      return response;
+    }
     pending.windowId = window.id;
     await setPendingDappWindow(requestId, window.id);
   } catch {
@@ -422,7 +525,9 @@ async function approveDappMessage(message, sender) {
   const signature = toBase64(signed.signatureBytes);
   signed.signatureBytes.fill(0);
   if (pendingDappMessages.get(message.requestId) !== pending) throw new Error('This message request has expired.');
-  await finishDappMessage(message.requestId, { ok: true, signature, address: signed.address, type: 'ecdsa' });
+  if (!await finishDappMessage(message.requestId, { ok: true, signature, address: signed.address, type: 'ecdsa' })) {
+    throw new Error('This message request has expired.');
+  }
   return { signed: true };
 }
 
@@ -469,11 +574,38 @@ async function removeDappConnection(tabId) {
   });
 }
 
+async function abandonDappRequestsForTab(tabId) {
+  await restorePendingDappRequests();
+  for (const [kind, requestMap] of Object.entries(pendingDappMaps)) {
+    for (const [requestId, pending] of requestMap) {
+      if (pending.tabId !== tabId) continue;
+      const windowId = pending.windowId;
+      try {
+        const settled = await settlePendingDappRequest(requestMap, kind, requestId, {
+          ok: false,
+          error: 'The requesting page was closed or navigated away.',
+        });
+        if (settled && Number.isInteger(windowId)) {
+          chrome.windows?.remove?.(windowId).catch(() => {});
+        }
+      } catch {
+        // Keep the request and its approval window available if storage cleanup fails.
+      }
+    }
+  }
+}
+
 chrome.tabs?.onRemoved?.addListener((tabId) => {
+  dappDocumentGenerations.set(tabId, (dappDocumentGenerations.get(tabId) || 0) + 1);
   removeDappConnection(tabId).catch(() => {});
+  abandonDappRequestsForTab(tabId).catch(() => {});
 });
 
 chrome.tabs?.onUpdated?.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === 'loading' || changeInfo.url) {
+    dappDocumentGenerations.set(tabId, (dappDocumentGenerations.get(tabId) || 0) + 1);
+    abandonDappRequestsForTab(tabId).catch(() => {});
+  }
   if (changeInfo.url) {
     chrome.storage.session.get(DAPP_CONNECTIONS_KEY).then((stored) => {
       const connection = stored[DAPP_CONNECTIONS_KEY]?.[tabId];
@@ -506,6 +638,7 @@ async function requestDappConnection(message, sender) {
   if (typeof message.requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(message.requestId)) {
     throw new Error('The dApp connection request is invalid.');
   }
+  const documentGeneration = dappDocumentGenerations.get(sender.tab.id) || 0;
   await restorePendingDappRequests();
   const existingRequest = [...pendingDappConnections.values()].find((pending) => pending.tabId === sender.tab.id
     && pending.clientRequestId === message.requestId && pending.origin === new URL(sender.url).origin);
@@ -522,6 +655,7 @@ async function requestDappConnection(message, sender) {
     origin,
     tabId: sender.tab.id,
     clientRequestId: message.requestId,
+    documentGeneration,
     resolve: resolveRequest,
     windowId: null,
     createdAt: Date.now(),
@@ -529,7 +663,12 @@ async function requestDappConnection(message, sender) {
     networkId: null,
   };
   pendingDappConnections.set(requestId, pending);
-  await persistPendingDappRequest('connect', requestId, pending);
+  await persistNewPendingDappRequest(pendingDappConnections, 'connect', requestId, pending);
+  if ((dappDocumentGenerations.get(sender.tab.id) || 0) !== documentGeneration
+    || pendingDappConnections.get(requestId) !== pending) {
+    await finishDappConnection(requestId, { ok: false, error: 'The requesting page was closed or navigated away.' });
+    return response;
+  }
 
   try {
     const window = await chrome.windows.create({
@@ -539,6 +678,12 @@ async function requestDappConnection(message, sender) {
       height: 600,
       focused: true,
     });
+    if ((dappDocumentGenerations.get(sender.tab.id) || 0) !== documentGeneration
+      || pendingDappConnections.get(requestId) !== pending) {
+      chrome.windows?.remove?.(window.id).catch(() => {});
+      await finishDappConnection(requestId, { ok: false, error: 'The requesting page was closed or navigated away.' });
+      return response;
+    }
     pending.windowId = window.id;
     await setPendingDappWindow(requestId, window.id);
   } catch {
@@ -549,15 +694,11 @@ async function requestDappConnection(message, sender) {
 }
 
 async function finishDappConnection(requestId, result) {
-  const pending = pendingDappConnections.get(requestId);
-  if (!pending) return false;
-  pendingDappConnections.delete(requestId);
-  await clearPendingDappRequest(requestId);
-  pending.resolve?.(result);
-  return true;
+  return settlePendingDappRequest(pendingDappConnections, 'connect', requestId, result);
 }
 
 chrome.windows?.onRemoved?.addListener((windowId) => {
+  // Closing an approval window leaves the request pending for the toolbar fallback.
   for (const [requestId, pending] of pendingDappConnections) {
     if (pending.windowId === windowId) {
       pending.windowId = null;
@@ -585,6 +726,8 @@ async function getDappConnectDetails(message, sender) {
   if (!pending) throw new Error('This connection request has expired.');
   const stored = await chrome.storage.local.get(RECOVERY_NETWORK_KEY);
   const networkId = ['mainnet', 'testnet4'].includes(stored[RECOVERY_NETWORK_KEY]) ? stored[RECOVERY_NETWORK_KEY] : 'testnet4';
+  const state = await walletState();
+  if (!state.unlocked) return { origin: pending.origin, networkId, accounts: [], unlocked: false };
   const locks = await getLocks();
   const accounts = Object.values(locks)
     .filter((lock) => isFreshDappAddress(lock, networkId))
@@ -592,7 +735,7 @@ async function getDappConnectDetails(message, sender) {
     .map((lock) => ({ id: lock.id, address: lock.address, label: lock.label || 'PQSB vault' }));
   pending.lockIds = new Set(accounts.map((account) => account.id));
   pending.networkId = networkId;
-  return { origin: pending.origin, networkId, accounts };
+  return { origin: pending.origin, networkId, accounts, unlocked: true };
 }
 
 async function approveDappConnection(message, sender) {
@@ -620,7 +763,14 @@ async function approveDappConnection(message, sender) {
     await removeDappConnection(pending.tabId);
     throw new Error('The site changed while the connection request was open.');
   }
-  await finishDappConnection(message.requestId, { ok: true, accounts: [lock.address], networkId: lock.networkId });
+  try {
+    if (!await finishDappConnection(message.requestId, { ok: true, accounts: [lock.address], networkId: lock.networkId })) {
+      throw new Error('This connection request has expired.');
+    }
+  } catch (error) {
+    await removeDappConnection(pending.tabId);
+    throw error;
+  }
   return { connected: true };
 }
 
@@ -629,7 +779,9 @@ async function rejectDappConnection(message, sender) {
   if (!dappApprovalPage(sender)) throw new Error('Only the Poqum approval page can reject a dApp connection.');
   const pending = pendingDappConnections.get(message.requestId);
   if (!pending) throw new Error('This connection request has expired.');
-  await finishDappConnection(message.requestId, { ok: false, error: 'You declined the connection request.' });
+  if (!await finishDappConnection(message.requestId, { ok: false, error: 'You declined the connection request.' })) {
+    throw new Error('This connection request has expired.');
+  }
   return { rejected: true };
 }
 
@@ -1175,6 +1327,7 @@ async function signSpend(message) {
     const lock = locks[input.lockId];
     if (!lock?.address || !lock.lock) throw new Error('A selected PQSB vault was not found in this extension profile.');
     if (lock.spentBy || lock.lock?.spent_by) throw new Error('One of the selected PQSB vaults is already marked as spent.');
+    if (lock.spendCommitment) throw new Error('One of the selected PQSB vaults is committed to a previously signed transaction.');
     if (!['mainnet', 'testnet4'].includes(lock.networkId)) throw new Error('A selected PQSB vault has an unsupported Bitcoin network.');
     if (!networkId) networkId = lock.networkId;
     if (lock.networkId !== networkId) throw new Error('All PQSB vault inputs must use the same Bitcoin network.');
@@ -1232,6 +1385,52 @@ async function signSpend(message) {
   });
 }
 
+async function markSpendSigned(message, sender) {
+  if (!isExtensionPage(sender)) throw new Error('Only Poqum pages can record a signed spend.');
+  const lockIds = Array.isArray(message.lockIds) ? message.lockIds : [];
+  const txid = typeof message.txid === 'string' && /^[0-9a-f]{64}$/i.test(message.txid) ? message.txid.toLowerCase() : null;
+  const signedTransactionHex = typeof message.signedTransactionHex === 'string'
+    && message.signedTransactionHex.length >= 100
+    && message.signedTransactionHex.length <= 1_000_000
+    && message.signedTransactionHex.length % 2 === 0
+    && /^[0-9a-f]+$/i.test(message.signedTransactionHex)
+    ? message.signedTransactionHex.toLowerCase()
+    : null;
+  if (!txid || !signedTransactionHex || lockIds.length < 1 || lockIds.length > 16
+    || new Set(lockIds).size !== lockIds.length || lockIds.some((id) => typeof id !== 'string')) {
+    throw new Error('Invalid signed spend commitment.');
+  }
+  const pendingRequest = typeof message.requestId === 'string' ? pendingDappPayments.get(message.requestId) : null;
+  if (message.requestId && !pendingRequest) throw new Error('This dApp payment request has expired.');
+  return updateLocks((locks) => {
+    const selected = lockIds.map((id) => locks[id]);
+    if (selected.some((lock) => !lock)) throw new Error('A signed PQSB vault was not found in this extension profile.');
+    if (selected.some((lock) => (lock.spentBy || lock.lock?.spent_by)
+      && (lock.spentBy || lock.lock?.spent_by) !== txid)) throw new Error('One of these PQSB vaults was already spent by a different transaction.');
+    const existing = selected.map((lock) => lock.spendCommitment);
+    if (existing.some((commitment) => commitment && (commitment.txid !== txid
+      || commitment.signedTransactionHex && commitment.signedTransactionHex !== signedTransactionHex))) {
+      throw new Error('One of these vaults is already committed to a different signed transaction.');
+    }
+    const signedAt = existing.find((commitment) => commitment?.signedAt)?.signedAt || new Date().toISOString();
+    const state = existing.some((commitment) => commitment?.state === 'broadcast') ? 'broadcast' : 'signed';
+    selected.forEach((lock, index) => {
+      lock.spendCommitment = {
+        ...(lock.spendCommitment || {}),
+        txid,
+        state,
+        requestId: typeof message.requestId === 'string' ? message.requestId : lock.spendCommitment?.requestId || null,
+        clientRequestId: pendingRequest?.clientRequestId || lock.spendCommitment?.clientRequestId || null,
+        tabId: pendingRequest?.tabId ?? lock.spendCommitment?.tabId ?? null,
+        origin: pendingRequest?.origin || lock.spendCommitment?.origin || null,
+        signedAt,
+        ...(index === 0 || lock.spendCommitment?.signedTransactionHex ? { signedTransactionHex } : {}),
+      };
+    });
+    return { lockIds, txid, state };
+  });
+}
+
 async function markBroadcast(message) {
   return updateLocks((locks) => {
     const lockIds = Array.isArray(message.lockIds) ? message.lockIds : [message.lockId];
@@ -1243,14 +1442,24 @@ async function markBroadcast(message) {
     if (!txid) throw new Error('Invalid transaction ID.');
     const selected = lockIds.map((id) => locks[id]);
     if (selected.some((lock) => !lock)) throw new Error('A spent PQSB vault was not found in this extension profile.');
-    if (selected.some((lock) => lock.spentBy || lock.lock?.spent_by)) {
-      throw new Error('One of these PQSB vaults has already been marked as spent.');
+    if (selected.some((lock) => lock.spendCommitment?.txid !== txid
+      || !['signed', 'broadcast'].includes(lock.spendCommitment?.state))) {
+      throw new Error('The vaults do not have a matching signed transaction commitment.');
+    }
+    if (selected.some((lock) => (lock.spentBy || lock.lock?.spent_by)
+      && (lock.spentBy || lock.lock?.spent_by) !== txid)) {
+      throw new Error('One of these PQSB vaults was already spent by a different transaction.');
+    }
+    if (selected.every((lock) => lock.spendCommitment.state === 'broadcast'
+      && (lock.spentBy || lock.lock?.spent_by) === txid)) {
+      return { lockIds: selected.map((lock) => lock.id), txid };
     }
     const spentAt = new Date().toISOString();
     for (const lock of selected) {
       lock.spentBy = txid;
       lock.spentAt = spentAt;
       lock.lock.spent_by = txid;
+      lock.spendCommitment.state = 'broadcast';
     }
     return { lockIds: selected.map((lock) => lock.id), txid };
   });
@@ -1350,6 +1559,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       ? createLock(message)
       : message?.type === 'pqsb:sign-spend'
         ? signSpend(message)
+      : message?.type === 'pqsb:mark-spend-signed'
+        ? markSpendSigned(message, sender)
       : message?.type === 'pqsb:get-lock-info'
         ? getLockInfo(message)
       : message?.type === 'pqsb:build-spend'
